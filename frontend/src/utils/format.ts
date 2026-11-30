@@ -17,6 +17,12 @@ export const formatPercent = (val: number): string => {
   return `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
 };
 
+// English ordinal suffix for a day of the month: 1 -> "st", 11 -> "th", 22 -> "nd".
+export const ordinalSuffix = (n: number): string => {
+  if (n % 100 >= 11 && n % 100 <= 13) return 'th';
+  return ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+};
+
 // Short Indian-unit amounts for chart axes and compact labels: ₹850, ₹85K, ₹14.5L, ₹1.2Cr.
 export const formatCompactINR = (value: number): string => {
   const abs = Math.abs(value);

@@ -474,7 +474,8 @@ Complex schema to handle different payout frequencies and maturity types (bullet
   "missed_installments": 0,
   "total_invested": 20000.00,
   "installments": [
-    { "installment_id": "UUID", "date": "2025-01-05", "amount": 5000.00, "nav": 45.23, "units": 110.55, "status": "completed" }
+    { "installment_id": "UUID", "date": "2025-01-05", "amount": 5000.00, "nav": 45.23, "units": 110.55, "status": "success", "transaction_id": "fund-txn-UUID" },
+    { "installment_id": "UUID", "date": "2025-02-05", "amount": 5000.00, "nav": 46.10, "units": 108.4599, "status": "pending", "auto": true }
   ],
   "status": "active",
   "notes": "",
@@ -838,9 +839,17 @@ When a principal repayment is marked as received:
 
 ### 3. Mutual Fund NAV Auto-Fetch
 - Uses free AMFI API: `https://api.mfapi.in/mf/{scheme_code}`
-- On demand (manual refresh) or via daily scheduler at 20:00 IST
+- On demand (manual refresh), when a fund is added, or via daily scheduler at 20:00 IST; the startup catch-up refreshes only NAVs older than 18 hours
 - Updates `current_nav`, `current_value`, `gain_loss`, `gain_loss_percent`
+- Until a NAV has been fetched, the fund is valued at the NAV of its latest transaction and returned with `nav_pending: true`, so a new fund never counts as ₹0 in totals
 - At data entry time: user manually enters `nav_at_purchase` for existing holdings
+
+### 3b. SIP Auto-Recording
+- Due dates (`services/sip_schedule.go`): monthly and quarterly SIPs fall on `sip_date`, clamped to the month's last day, starting with the first such date on or after `start_date`; weekly SIPs repeat on the start date's weekday; nothing after `end_date`. The same schedule drives `next_sip_date` and the `sip_due` notification
+- `SIPService.SyncDue` (daily scheduler, startup catch-up, and `POST /sips/sync-due`) runs for active SIPs with a linked fund or scheme code. It looks at due dates after the latest installment (at most 12 months back) and skips dates that already have an installment within ±3 days or a fund purchase/SIP transaction within ±5 days for the SIP amount (±1%, e.g. from a CAS import)
+- Each remaining date gets a `pending`, `auto` installment priced at the NAV published on that date or the next one within 10 days (mfapi.in history, cached for 6 hours per scheme). Dates without a published NAV yet are retried on the next run
+- Pending installments are excluded from the SIP's counts and `total_invested` and create no fund transaction, so dashboards, net worth, projections and tax are unaffected until confirmed. `pending_installments`/`pending_amount` are returned for display, and a `sip_pending` notification is raised
+- Confirming (with optional edits; units default to amount ÷ NAV) adds the fund transaction and stores its ID on the installment; skipping counts it as missed; `revert` returns an automatic installment to pending and removes its fund transaction. Recording an installment by hand near a pending date resolves that pending installment instead of adding another
 
 ### 4. Stock Live Price Fetch
 - Uses Yahoo Finance chart API: `https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}.NS`
@@ -901,14 +910,14 @@ When a principal repayment is marked as received:
 - **Capital gains**: Tracks LTCG/STCG from MF redemptions and stock sells
 
 ### 10. Notification Generator
-- Scans all modules for upcoming events: EMIs and SIPs (7 days), FD maturities, bond coupons and rental buybacks (30 days), credit card dues (15 days), overdue rental payouts, goals at risk and goal milestones
+- Scans all modules for upcoming events: EMIs and SIPs (7 days), FD maturities, bond coupons and rental buybacks (30 days), credit card dues (15 days), overdue rental payouts, goals at risk and goal milestones, plus SIP installments waiting to be confirmed (`sip_pending`)
 - Each notification carries a `dedupe_key` (event type + record + date, e.g. `emi_due:home_loan:<id>:2026-11-05`), backed by a unique partial index on `(user_id, dedupe_key)`; repeat scans never create duplicates and dismissed alerts stay dismissed
 - Runs automatically per user from the daily scheduler, and on app load from the notification bell in the top bar (skipped in admin view-as mode); the "Scan" button still triggers it manually
 
 ### 11. Daily Scheduler
-- Runs at 20:00 IST daily (after Indian market close), plus a catch-up run 30 seconds after server start (so hosts that sleep or restart still get current snapshots and alerts)
+- Runs at 20:00 IST daily (after Indian market close), plus a catch-up run 30 seconds after server start (so hosts that sleep or restart still get current snapshots and alerts); the catch-up first refreshes NAVs and stock prices older than 18 hours
 - Refreshes NAV for all mutual funds and stock prices for all holdings
-- For **each user** (with an owner-scoped context): upserts this month's net worth snapshot and generates notifications
+- For **each user** (with an owner-scoped context): creates pending SIP installments, upserts this month's net worth snapshot and generates notifications
 - Removes legacy net worth snapshots that have no user, and read notifications older than a year
 
 ### 11b. Derived State for Bonds and FDs

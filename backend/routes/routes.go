@@ -323,10 +323,13 @@ func registerSIPRoutes(api *gin.RouterGroup, c *container.Container) {
 	{
 		sips.GET("", c.SIPHandler.GetAll)
 		sips.POST("", c.SIPHandler.Create)
+		sips.POST("/sync-due", c.SIPHandler.SyncDue)
 		sips.GET("/:id", c.SIPHandler.GetByID)
 		sips.PUT("/:id", c.SIPHandler.Update)
 		sips.DELETE("/:id", c.SIPHandler.Delete)
 		sips.POST("/:id/installments", c.SIPHandler.RecordInstallment)
+		sips.POST("/:id/installments/confirm-all", c.SIPHandler.ConfirmAllPending)
+		sips.PUT("/:id/installments/:instId", c.SIPHandler.ResolveInstallment)
 	}
 }
 

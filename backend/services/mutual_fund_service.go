@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,16 @@ func (s *MutualFundService) Create(ctx context.Context, userID string, req model
 
 	if err := s.repo.Create(ctx, mf); err != nil {
 		return nil, err
+	}
+	// Best effort: a new fund should show its market value straight away rather
+	// than waiting for the daily refresh.
+	if nav, err := s.navFetcher.FetchLatestNAV(mf.SchemeCode); err == nil {
+		mf.CurrentNAV = nav
+		now := time.Now()
+		mf.NAVLastUpdated = &now
+		if err := s.repo.Update(ctx, mf); err != nil {
+			log.Printf("saving NAV for new fund %s: %v", mf.ID.Hex(), err)
+		}
 	}
 	return mf, nil
 }
@@ -167,21 +178,40 @@ func (s *MutualFundService) RefreshNAV(ctx context.Context, id string) (*models.
 
 // RefreshAllNAVs refreshes NAVs for userID's funds, or for all users' funds when userID is empty.
 func (s *MutualFundService) RefreshAllNAVs(ctx context.Context, userID string) ([]models.MutualFund, error) {
+	return s.refreshNAVs(ctx, userID, 0)
+}
+
+// RefreshStaleNAVs refreshes only funds whose NAV is missing or older than
+// maxAge, so frequent restarts don't refetch every fund.
+func (s *MutualFundService) RefreshStaleNAVs(ctx context.Context, maxAge time.Duration) ([]models.MutualFund, error) {
+	return s.refreshNAVs(ctx, "", maxAge)
+}
+
+func (s *MutualFundService) refreshNAVs(ctx context.Context, userID string, maxAge time.Duration) ([]models.MutualFund, error) {
 	funds, err := s.repo.GetAll(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
 	for i := range funds {
-		nav, err := s.navFetcher.FetchLatestNAV(funds[i].SchemeCode)
-		if err != nil {
+		f := &funds[i]
+		if maxAge > 0 && f.NAVLastUpdated != nil && time.Since(*f.NAVLastUpdated) < maxAge {
 			continue
 		}
-		funds[i].CurrentNAV = nav
+		nav, err := s.navFetcher.FetchLatestNAV(f.SchemeCode)
+		if err != nil {
+			// Still save the estimated value so a fund never counts as zero.
+			if f.CurrentNAV <= 0 {
+				s.recalculate(f)
+				_ = s.repo.Update(ctx, f)
+			}
+			continue
+		}
+		f.CurrentNAV = nav
 		now := time.Now()
-		funds[i].NAVLastUpdated = &now
-		s.recalculate(&funds[i])
-		_ = s.repo.Update(ctx, &funds[i])
+		f.NAVLastUpdated = &now
+		s.recalculate(f)
+		_ = s.repo.Update(ctx, f)
 	}
 	return funds, nil
 }
@@ -565,7 +595,12 @@ func contains(s, substr string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
 
-func (s *MutualFundService) recalculate(mf *models.MutualFund) {
+func (s *MutualFundService) recalculate(mf *models.MutualFund) { recalculateFund(mf) }
+
+// recalculateFund recomputes holdings and value from a fund's transactions.
+// Until a market NAV has been fetched, the fund is valued at the NAV of its
+// latest transaction (flagged NAVPending) rather than at zero.
+func recalculateFund(mf *models.MutualFund) {
 	// Recompute TotalUnits and TotalInvested from all transactions
 	// using average cost method for redemptions
 	sort.Slice(mf.Transactions, func(i, j int) bool {
@@ -574,8 +609,12 @@ func (s *MutualFundService) recalculate(mf *models.MutualFund) {
 
 	mf.TotalUnits = 0
 	mf.TotalInvested = 0
+	lastNAV := 0.0
 
 	for _, tx := range mf.Transactions {
+		if tx.NAVAtPurchase > 0 {
+			lastNAV = tx.NAVAtPurchase
+		}
 		if tx.Type == models.TransactionRedemption || tx.Type == models.TransactionSwitchOut {
 			avgCost := 0.0
 			if mf.TotalUnits > 0 {
@@ -597,9 +636,15 @@ func (s *MutualFundService) recalculate(mf *models.MutualFund) {
 		mf.TotalUnits = 0
 	}
 
-	if mf.CurrentNAV > 0 {
-		mf.CurrentValue = mf.TotalUnits * mf.CurrentNAV
+	nav := mf.CurrentNAV
+	mf.NAVPending = nav <= 0 && lastNAV > 0 && mf.TotalUnits > 0
+	if mf.NAVPending {
+		nav = lastNAV
+	}
+	if nav > 0 {
+		mf.CurrentValue = mf.TotalUnits * nav
 		mf.GainLoss = mf.CurrentValue - mf.TotalInvested
+		mf.GainLossPercent = 0
 		if mf.TotalInvested > 0 {
 			mf.GainLossPercent = (mf.GainLoss / mf.TotalInvested) * 100
 		}

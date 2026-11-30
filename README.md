@@ -25,14 +25,14 @@ FinBoard (this repository: Investment Tracker) is a comprehensive personal finan
   [Complete mobile feature list and roadmap](MOBILE_FEATURES.md).
 
 ### Investment Tracking
-- **Mutual Funds** — Add funds by AMFI scheme code with auto NAV fetching. CAS PDF import, ELSS lock-in tracking, SIP/purchase/redemption transactions, and 80C tax saving calculation.
+- **Mutual Funds** — Add funds by AMFI scheme code with auto NAV fetching (the latest NAV is fetched when a fund is added; until one is available the fund is valued at its latest transaction's NAV and marked "NAV pending"). CAS PDF import, ELSS lock-in tracking, SIP/purchase/redemption transactions, and 80C tax saving calculation.
 - **Stocks** — Live prices via Yahoo Finance, auto-refreshed every 60s during market hours (Mon–Fri 9:15 AM – 3:30 PM IST). Buy/sell transactions, dividends, average cost, P&L, and day change.
 - **Corporate Bonds** — Track purchase cost separately from face value, coupon rate and reference YTM, with bullet or staggered principal repayments. Interest schedules use actual/365 day counts on a fixed payout day, with estimated TDS and net interest shown separately.
 - **Fixed Deposits** — Cumulative and non-cumulative FDs with maturity amount calculation and auto-renewal tracking.
 - **Provident Fund** — EPF, VPF, and PPF support. Monthly contribution tracking by financial year, employee + employer split, PF passbook PDF import, and interest calculation per EPFO rules.
 - **NPS (National Pension System)** — Tier 1/Tier 2 accounts, contribution tracking, asset allocation (equity/corporate bond/govt securities/alternate), fund manager tracking, and 80CCD tax deduction computation.
 - **Alternate Investments** — Operator-managed assets with user-entered monthly payouts: EV fleet leasing (e.g. EZU Electric, Ridoji), cow ownership (e.g. Gir/Jersey at Amrutha Farms) and others. Auto-generated monthly payout schedule (fixed tenure or open-ended), manual payout confirmation with overdue alerts, buyback tracking, book value (straight-line to buyback — or to nil over an expected useful life for open-ended assets like livestock — at cost, or manual), break-even months, milk-yield sanity check for livestock, quick-fill presets, duplicate-as-new (each investment keeps the rate it was agreed at), capital recovered, and XIRR.
-- **SIPs** — Systematic investment plan tracking with installment recording, fund linking, frequency/date management, and completion stats.
+- **SIPs** — Systematic investment plan tracking with installment recording, fund linking, frequency/date management (monthly and quarterly on the SIP day, clamped to short months; weekly on the start date's weekday), and completion stats. Due installments are created automatically as **pending**, priced at the NAV for the SIP date (or the next business day) from mfapi.in, going back at most 12 months; dates already covered by an installment or by a matching fund purchase (e.g. from a CAS import) are skipped. Pending installments don't count anywhere until you confirm them (as shown, after editing date/amount/NAV/units, or all at once) or skip them; confirmed automatic installments can be undone, which removes their fund transaction.
 - **Credit Cards** — Card management with billing statements, payment tracking, EMI conversions, transaction categorization, credit score history, and utilization monitoring.
 
 ### Household Finance & Planning
@@ -65,11 +65,11 @@ FinBoard (this repository: Investment Tracker) is a comprehensive personal finan
 
 ### Platform Features
 - **Authentication** — Email/password signup (can be turned off with `ALLOW_SIGNUP`), JWT login, forgot/reset password, change password (signs out other devices), rate-limited public auth endpoints, admin role with user management and view-as capability.
-- **Notifications** — Auto-generated alerts for upcoming events (EMIs, FD maturity, bond payouts, SIP dates, credit card due dates, goal deadlines) within 7 days. Mark read individually or all at once.
+- **Notifications** — Auto-generated alerts for upcoming events (EMIs, FD maturity, bond payouts, SIP dates, credit card due dates, goal deadlines) within 7 days, and for SIP installments waiting to be confirmed. Mark read individually or all at once.
 - **Data Export** — CSV export per module or all investments.
 - **Backup & Restore** — JSON backup of investments, ledger, accounts, budgets, insurance, gold, property, profile assignments, member income records and reminder settings. Document files are excluded. Restore replaces only the current user's data; records are always re-assigned to the restoring user.
 - **Profiles** — Multi-profile support with name, relationship, color and tax details (occupation, date of birth, residency, disability, spouse link, declared regime). PAN/Aadhaar are not stored.
-- **Background Scheduler** — Runs daily at 20:00 IST (plus a catch-up shortly after startup) to refresh MF NAVs and stock prices, take each user's monthly net worth snapshot, and generate their notifications.
+- **Background Scheduler** — Runs daily at 20:00 IST (plus a catch-up shortly after startup, which first refreshes NAVs and prices older than 18 hours) to refresh MF NAVs and stock prices, create each user's pending SIP installments, take their monthly net worth snapshot, and generate their notifications.
 
 ---
 
@@ -416,7 +416,10 @@ The API derives `payout_start_date`; a legacy value sent by a client is ignored.
 | GET    | `/sips/:id`                     | Get SIP by ID                  |
 | PUT    | `/sips/:id`                     | Update SIP                     |
 | DELETE | `/sips/:id`                     | Delete SIP                     |
-| POST   | `/sips/:id/installments`        | Record SIP installment         |
+| POST   | `/sips/:id/installments`        | Record SIP installment (resolves a pending one for about the same date) |
+| POST   | `/sips/sync-due`                | Create pending installments for due dates not yet recorded; returns `{ created, errors }` |
+| PUT    | `/sips/:id/installments/:instId` | `{ action: "confirm" \| "skip" \| "revert", date?, amount?, nav?, units? }` |
+| POST   | `/sips/:id/installments/confirm-all` | Confirm every pending installment as shown |
 
 ### Goals
 | Method | Endpoint                              | Description                    |

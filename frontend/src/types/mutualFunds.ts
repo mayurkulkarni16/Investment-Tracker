@@ -27,6 +27,8 @@ export interface MutualFund {
   current_nav: number;
   current_value: number;
   nav_last_updated?: string;
+  /** No market NAV fetched yet; value uses the latest transaction's NAV. */
+  nav_pending?: boolean;
   gain_loss: number;
   gain_loss_percent: number;
   xirr: number;

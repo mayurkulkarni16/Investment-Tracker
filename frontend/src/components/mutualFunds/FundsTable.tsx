@@ -64,7 +64,11 @@ export default function FundsTable({
                   </td>
                   <td className={`num ${f.xirr >= 0 ? 'text-success' : 'text-danger'}`} data-label="XIRR">{formatPercent(f.xirr)}</td>
                   <td className="num" data-label="NAV">
-                    ₹{f.current_nav.toFixed(2)}
+                    {f.nav_pending ? (
+                      <span className="text-muted" title="The latest NAV hasn't been fetched yet; the value uses the NAV of your latest transaction">NAV pending</span>
+                    ) : (
+                      <>₹{f.current_nav.toFixed(2)}</>
+                    )}
                     {f.nav_last_updated && <span className="cell-sub">{formatDate(f.nav_last_updated)}</span>}
                   </td>
                   <td className="cell-actions">

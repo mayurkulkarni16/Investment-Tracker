@@ -29,6 +29,8 @@ export function FundSummaryCards({ totalInvested, totalCurrent, totalGain, total
 
 export function SipSummaryCards({ sips }: { sips: SIP[] }) {
   const activeSIPs = sips.filter(s => s.status === 'active');
+  const pendingCount = sips.reduce((s, p) => s + (p.pending_installments || 0), 0);
+  const pendingAmount = sips.reduce((s, p) => s + (p.pending_amount || 0), 0);
   return (
     <div className="card-grid stat-grid mb-5">
       <div className="stat-card">
@@ -43,6 +45,13 @@ export function SipSummaryCards({ sips }: { sips: SIP[] }) {
         <div className="label">Total invested via SIP</div>
         <div className="value">{formatCurrency(sips.reduce((s, p) => s + p.total_invested, 0))}</div>
       </div>
+      {pendingCount > 0 && (
+        <div className="stat-card" style={{ background: 'var(--warning-soft)' }}>
+          <div className="label">To confirm</div>
+          <div className="value">{pendingCount}<span className="text-muted text-base fw-medium"> · {formatCurrency(pendingAmount)}</span></div>
+          <div className="text-muted text-sm" style={{ marginTop: 2 }}>Not counted until confirmed</div>
+        </div>
+      )}
     </div>
   );
 }

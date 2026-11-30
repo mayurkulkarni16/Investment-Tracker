@@ -172,7 +172,11 @@ HOUSEHOLD FINANCE & PLANNING
   - CRUD for SIP plans
   - Installment payment tracking
   - Link SIPs to mutual fund holdings
-  - Frequency and SIP date tracking
+  - Frequency and SIP date tracking (monthly/quarterly on the SIP day, clamped to short months; weekly)
+  - Automatic pending installments at the SIP date's NAV (mfapi.in), up to 12 months back, skipping
+    dates already recorded or already in the fund (e.g. CAS imports); confirm (as shown or edited),
+    confirm all, skip, or undo; pending installments don't count until confirmed
+  - "Confirm SIP installments" notification
 
 4. ANALYTICS & INTELLIGENCE
 ----------------------------

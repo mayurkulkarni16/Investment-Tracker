@@ -19,6 +19,7 @@ type Scheduler struct {
 	netWorthService     *NetWorthService
 	notificationService *NotificationService
 	messaging           *MessagingService
+	sipService          *SIPService
 	stopCh              chan struct{}
 	stopOnce            sync.Once
 	runMu               sync.Mutex
@@ -38,9 +39,13 @@ func NewScheduler(userRepo *repository.UserRepo, mfService *MutualFundService, s
 // SetMessaging enables email/Telegram digests after each notification scan.
 func (s *Scheduler) SetMessaging(m *MessagingService) { s.messaging = m }
 
+// SetSIPService enables creating pending SIP installments on each run.
+func (s *Scheduler) SetSIPService(sips *SIPService) { s.sipService = sips }
+
 // Start begins the daily scheduler (20:00 IST). It also runs the per-user tasks
 // shortly after startup, so hosts that sleep or restart (e.g. free tiers) still
-// get this month's net worth snapshot and fresh notifications.
+// get this month's net worth snapshot and fresh notifications. Prices older
+// than staleAfter are refreshed first, since the 20:00 run may have been missed.
 func (s *Scheduler) Start() {
 	go s.run()
 	go func() {
@@ -48,11 +53,23 @@ func (s *Scheduler) Start() {
 		case <-time.After(startupDelay):
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
+			s.refreshStalePrices(ctx)
 			s.runPerUserTasks(ctx)
 		case <-s.stopCh:
 		}
 	}()
 	log.Println("[Scheduler] Started — daily refresh at 20:00 IST")
+}
+
+const staleAfter = 18 * time.Hour
+
+func (s *Scheduler) refreshStalePrices(ctx context.Context) {
+	if _, err := s.mfService.RefreshStaleNAVs(ctx, staleAfter); err != nil {
+		log.Printf("[Scheduler] Startup NAV refresh error: %v", err)
+	}
+	if _, err := s.stockService.RefreshStalePrices(ctx, staleAfter); err != nil {
+		log.Printf("[Scheduler] Startup stock price refresh error: %v", err)
+	}
 }
 
 func (s *Scheduler) Stop() {
@@ -147,6 +164,13 @@ func (s *Scheduler) runPerUserTasks(ctx context.Context) {
 		}
 		uid := u.ID.Hex()
 		uctx := repository.WithOwner(ctx, uid)
+		if s.sipService != nil {
+			if res, err := s.sipService.SyncDue(uctx, uid); err != nil {
+				log.Printf("[Scheduler] SIP sync failed for user %s: %v", uid, err)
+			} else if len(res.Errors) > 0 {
+				log.Printf("[Scheduler] SIP sync for user %s: %d created, errors: %v", uid, res.Created, res.Errors)
+			}
+		}
 		if _, err := s.netWorthService.TakeSnapshot(uctx, uid); err != nil {
 			log.Printf("[Scheduler] Net worth snapshot failed for user %s: %v", uid, err)
 		} else {

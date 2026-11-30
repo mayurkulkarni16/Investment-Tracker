@@ -4,7 +4,10 @@ export interface SIPInstallment {
   amount: number;
   nav: number;
   units: number;
-  status: string;
+  status: 'success' | 'failed' | 'skipped' | 'pending' | string;
+  /** Created from the SIP schedule rather than entered by hand. */
+  auto?: boolean;
+  transaction_id?: string;
 }
 
 export interface SIP {
@@ -23,8 +26,11 @@ export interface SIP {
   missed_installments: number;
   total_invested: number;
   installments: SIPInstallment[];
-  next_sip_date: string;
+  next_sip_date?: string;
   months_active: number;
+  /** Installments awaiting confirmation; not included in the totals above. */
+  pending_installments: number;
+  pending_amount: number;
   status: string;
   notes: string;
   created_at: string;
@@ -58,4 +64,17 @@ export interface RecordSIPInstallmentRequest {
   nav?: number;
   units?: number;
   status: string;
+}
+
+export interface ResolveSIPInstallmentRequest {
+  action: 'confirm' | 'skip' | 'revert';
+  date?: string;
+  amount?: number;
+  nav?: number;
+  units?: number;
+}
+
+export interface SyncSIPsResponse {
+  created: number;
+  errors?: string[];
 }

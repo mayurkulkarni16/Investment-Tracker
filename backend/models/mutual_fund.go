@@ -65,6 +65,7 @@ type MutualFund struct {
 	CurrentNAV      float64            `json:"current_nav" bson:"current_nav"`
 	CurrentValue    float64            `json:"current_value" bson:"current_value"`
 	NAVLastUpdated  *time.Time         `json:"nav_last_updated,omitempty" bson:"nav_last_updated,omitempty"`
+	NAVPending      bool               `json:"nav_pending,omitempty" bson:"-"` // no market NAV yet; valued at the latest transaction's NAV
 	GainLoss        float64            `json:"gain_loss" bson:"gain_loss"`
 	GainLossPercent float64            `json:"gain_loss_percent" bson:"gain_loss_percent"`
 	XIRR            float64            `json:"xirr" bson:"-"`

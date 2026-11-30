@@ -131,12 +131,24 @@ func (s *StockService) RefreshPrice(ctx context.Context, id string) (*models.Sto
 
 // RefreshAllPrices refreshes prices for userID's stocks, or for all users' stocks when userID is empty.
 func (s *StockService) RefreshAllPrices(ctx context.Context, userID string) ([]models.Stock, error) {
+	return s.refreshPrices(ctx, userID, 0)
+}
+
+// RefreshStalePrices refreshes only stocks whose price is missing or older than maxAge.
+func (s *StockService) RefreshStalePrices(ctx context.Context, maxAge time.Duration) ([]models.Stock, error) {
+	return s.refreshPrices(ctx, "", maxAge)
+}
+
+func (s *StockService) refreshPrices(ctx context.Context, userID string, maxAge time.Duration) ([]models.Stock, error) {
 	stocks, err := s.repo.GetAll(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
 	for i := range stocks {
+		if maxAge > 0 && stocks[i].PriceLastUpdated != nil && time.Since(*stocks[i].PriceLastUpdated) < maxAge {
+			continue
+		}
 		quote, err := s.priceFetcher.FetchQuote(stocks[i].Symbol, string(stocks[i].Exchange))
 		if err != nil {
 			continue

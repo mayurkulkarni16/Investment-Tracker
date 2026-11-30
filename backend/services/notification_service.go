@@ -201,30 +201,51 @@ func (s *NotificationService) GenerateNotifications(ctx context.Context, userID 
 		}
 	}
 
-	// SIP Due Dates
+	// SIP installments awaiting confirmation, then due dates
 	sips, _ := s.sipRepo.GetAll(ctx, userID)
 	for _, sip := range sips {
-		if sip.Status != "active" || sip.SIPDate < 1 {
-			continue
+		pending, latest := 0, time.Time{}
+		for _, inst := range sip.Installments {
+			if inst.Status == models.SIPInstallmentPending {
+				pending++
+				if inst.Date.After(latest) {
+					latest = inst.Date
+				}
+			}
 		}
-		nextSIP := addMonthsClamped(time.Date(now.Year(), now.Month(), sip.SIPDate, 0, 0, 0, 0, now.Location()), 0)
-		if nextSIP.Before(today) {
-			nextSIP = addMonthsClamped(time.Date(now.Year(), now.Month(), sip.SIPDate, 0, 0, 0, 0, now.Location()), 1)
-		}
-		if sip.EndDate != nil && nextSIP.After(*sip.EndDate) {
-			continue
-		}
-		if !nextSIP.After(upcoming) {
+		if pending > 0 {
+			noun := "installment"
+			if pending > 1 {
+				noun = "installments"
+			}
 			generated = append(generated, models.Notification{
-				Type:          "sip_due",
-				Title:         "SIP Due",
-				Message:       fmt.Sprintf("%s SIP of ₹%.0f due on %s", sip.FundName, sip.Amount, nextSIP.Format("02 Jan 2006")),
-				Date:          nextSIP,
+				Type:          "sip_pending",
+				Title:         "Confirm SIP Installments",
+				Message:       fmt.Sprintf("%d %s %s to confirm", pending, sip.FundName, noun),
+				Date:          latest,
 				ReferenceType: "sip",
 				ReferenceID:   sip.ID.Hex(),
-				DedupeKey:     dedupeKey("sip_due", sip.ID.Hex(), dayKey(nextSIP)),
+				DedupeKey:     dedupeKey("sip_pending", sip.ID.Hex(), dayKey(latest)),
 			})
 		}
+
+		if sip.Status != "active" {
+			continue
+		}
+		due := sipDueDates(&sip, today, upcoming)
+		if len(due) == 0 {
+			continue
+		}
+		nextSIP := due[0]
+		generated = append(generated, models.Notification{
+			Type:          "sip_due",
+			Title:         "SIP Due",
+			Message:       fmt.Sprintf("%s SIP of ₹%.0f due on %s", sip.FundName, sip.Amount, nextSIP.Format("02 Jan 2006")),
+			Date:          nextSIP,
+			ReferenceType: "sip",
+			ReferenceID:   sip.ID.Hex(),
+			DedupeKey:     dedupeKey("sip_due", sip.ID.Hex(), dayKey(nextSIP)),
+		})
 	}
 
 	// Credit Card Due Dates

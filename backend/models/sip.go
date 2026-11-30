@@ -6,13 +6,26 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
+// Installment statuses. Pending installments are created automatically on
+// their due date and only count once the user confirms or skips them.
+const (
+	SIPInstallmentSuccess = "success"
+	SIPInstallmentFailed  = "failed"
+	SIPInstallmentSkipped = "skipped"
+	SIPInstallmentPending = "pending"
+)
+
 type SIPInstallment struct {
 	InstallmentID string    `json:"installment_id" bson:"installment_id"`
 	Date          time.Time `json:"date" bson:"date"`
 	Amount        float64   `json:"amount" bson:"amount"`
 	NAV           float64   `json:"nav" bson:"nav"`
 	Units         float64   `json:"units" bson:"units"`
-	Status        string    `json:"status" bson:"status"` // success, failed, skipped
+	Status        string    `json:"status" bson:"status"` // success, failed, skipped, pending
+	// Auto marks installments created from the SIP schedule rather than entered by hand.
+	Auto bool `json:"auto,omitempty" bson:"auto,omitempty"`
+	// TransactionID is the linked fund transaction created when the installment succeeded.
+	TransactionID string `json:"transaction_id,omitempty" bson:"transaction_id,omitempty"`
 }
 
 type SIP struct {
@@ -29,6 +42,7 @@ type SIP struct {
 	StartDate time.Time  `json:"start_date" bson:"start_date"`
 	EndDate   *time.Time `json:"end_date,omitempty" bson:"end_date,omitempty"`
 
+	// Counts and totals cover resolved installments only; pending ones are excluded.
 	TotalInstallments     int     `json:"total_installments" bson:"total_installments"`
 	CompletedInstallments int     `json:"completed_installments" bson:"completed_installments"`
 	MissedInstallments    int     `json:"missed_installments" bson:"missed_installments"`
@@ -37,8 +51,10 @@ type SIP struct {
 	Installments []SIPInstallment `json:"installments" bson:"installments"`
 
 	// Computed
-	NextSIPDate  time.Time `json:"next_sip_date" bson:"-"`
-	MonthsActive int       `json:"months_active" bson:"-"`
+	NextSIPDate         *time.Time `json:"next_sip_date,omitempty" bson:"-"`
+	MonthsActive        int        `json:"months_active" bson:"-"`
+	PendingInstallments int        `json:"pending_installments" bson:"-"`
+	PendingAmount       float64    `json:"pending_amount" bson:"-"`
 
 	Status    string    `json:"status" bson:"status"` // active, paused, completed, stopped
 	Notes     string    `json:"notes" bson:"notes"`
@@ -72,5 +88,21 @@ type RecordSIPInstallmentRequest struct {
 	Amount float64 `json:"amount" binding:"required"`
 	NAV    float64 `json:"nav"`
 	Units  float64 `json:"units"`
-	Status string  `json:"status" binding:"required"` // success, failed, skipped
+	Status string  `json:"status" binding:"required,oneof=success failed skipped"`
+}
+
+// ResolveSIPInstallmentRequest acts on one installment. "confirm" accepts a
+// pending installment, applying any non-zero edits; "skip" marks it missed;
+// "revert" returns a confirmed or skipped automatic installment to pending.
+type ResolveSIPInstallmentRequest struct {
+	Action string  `json:"action" binding:"required,oneof=confirm skip revert"`
+	Date   string  `json:"date"`
+	Amount float64 `json:"amount" binding:"min=0"`
+	NAV    float64 `json:"nav" binding:"min=0"`
+	Units  float64 `json:"units" binding:"min=0"`
+}
+
+type SyncSIPsResponse struct {
+	Created int      `json:"created"`
+	Errors  []string `json:"errors,omitempty"`
 }

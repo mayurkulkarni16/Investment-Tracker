@@ -11,6 +11,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   emi_due: Landmark,
   fd_maturity: CalendarClock,
   sip_due: ChartPie,
+  sip_pending: ChartPie,
   bond_coupon: Coins,
   credit_card_due: CreditCard,
   goal_milestone: Target,

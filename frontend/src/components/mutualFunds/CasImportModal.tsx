@@ -74,7 +74,7 @@ export default function CasImportModal({
                 </div>
               ))}
             </div>
-            {importMessage && <div className="text-success mb-3">{importMessage}</div>}
+            {importMessage && <div className={`${importMessage.startsWith('Failed') ? 'text-danger' : 'text-success'} mb-3`}>{importMessage}</div>}
             <div className="modal-actions">
               <button className="btn btn-outline" onClick={onBack}>Back</button>
               <button className="btn btn-primary" onClick={onImport} disabled={importLoading}>

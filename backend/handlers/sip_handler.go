@@ -88,3 +88,36 @@ func (h *SIPHandler) RecordInstallment(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, sip)
 }
+
+// SyncDue creates pending installments for due dates with no installment yet.
+func (h *SIPHandler) SyncDue(c *gin.Context) {
+	res, err := h.service.SyncDue(c.Request.Context(), middleware.GetEffectiveUserID(c))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *SIPHandler) ResolveInstallment(c *gin.Context) {
+	var req models.ResolveSIPInstallmentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	sip, err := h.service.ResolveInstallment(c.Request.Context(), c.Param("id"), c.Param("instId"), req)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sip)
+}
+
+func (h *SIPHandler) ConfirmAllPending(c *gin.Context) {
+	sip, err := h.service.ConfirmAllPending(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sip)
+}

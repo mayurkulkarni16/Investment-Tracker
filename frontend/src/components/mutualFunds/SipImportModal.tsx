@@ -1,4 +1,4 @@
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency, ordinalSuffix } from '../../utils/format';
 import type { ImportStep, ParsedSIP } from './helpers';
 
 interface SipImportModalProps {
@@ -47,7 +47,7 @@ export default function SipImportModal({
                     <tr key={i}>
                       <td>{s.fund_name}<div className="text-muted text-xs">Folio: {s.folio}</div></td>
                       <td className="num">{formatCurrency(s.amount)}</td>
-                      <td>{s.sip_date}<sup>{s.sip_date === 1 ? 'st' : s.sip_date === 2 ? 'nd' : s.sip_date === 3 ? 'rd' : 'th'}</sup></td>
+                      <td>{s.sip_date}<sup>{ordinalSuffix(s.sip_date)}</sup></td>
                       <td>{s.count}</td>
                       <td className="text-muted text-sm">{s.first_date} → {s.last_date}</td>
                     </tr>
