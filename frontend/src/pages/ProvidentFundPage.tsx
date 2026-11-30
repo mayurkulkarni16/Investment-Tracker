@@ -5,7 +5,6 @@ import { formatCurrency, formatPercent } from '../utils/format';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
-import { extractPFFromPDF } from '../utils/pfParser';
 import type { ParsedPFData } from '../utils/pfParser';
 import { ChevronDown, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import RowActions from '../components/RowActions';
@@ -85,6 +84,7 @@ export default function ProvidentFundPage() {
     setImportMessage('');
     setImportProgress('');
     try {
+      const { extractPFFromPDF } = await import('../utils/pfParser');
       const data = await extractPFFromPDF(importFile, (msg) => setImportProgress(msg));
       const totalContribs = data.years.reduce((s, y) => s + y.contributions.length, 0);
       if (data.years.length === 0 && totalContribs === 0) {

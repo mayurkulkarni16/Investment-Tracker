@@ -1,38 +1,10 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import ErrorBoundary from './components/ErrorBoundary';
 import { LogoMark } from './components/Logo';
-import DashboardPage from './pages/DashboardPage';
-import MutualFundsPage from './pages/MutualFundsPage';
-import CorporateBondsPage from './pages/CorporateBondsPage';
-import FixedDepositsPage from './pages/FixedDepositsPage';
-import ProvidentFundPage from './pages/ProvidentFundPage';
-import StocksPage from './pages/StocksPage';
-import HomeLoansPage from './pages/HomeLoansPage';
-import PersonalLoansPage from './pages/PersonalLoansPage';
-import OverdraftsPage from './pages/OverdraftsPage';
-import ProjectionsPage from './pages/ProjectionsPage';
-import NPSPage from './pages/NPSPage';
-import AlternateInvestmentsPage from './pages/AlternateInvestmentsPage';
-import CreditCardsPage from './pages/CreditCardsPage';
-import GoalsPage from './pages/GoalsPage';
-import NetWorthPage from './pages/NetWorthPage';
-import TaxCenterPage from './pages/TaxCenterPage';
-import SettingsPage from './pages/SettingsPage';
-import CashflowPage from './pages/CashflowPage';
-import InsightsPage from './pages/InsightsPage';
-import LedgerPage from './pages/LedgerPage';
-import AccountsPage from './pages/AccountsPage';
-import BudgetsPage from './pages/BudgetsPage';
-import InsurancePage from './pages/InsurancePage';
-import GoldPage from './pages/GoldPage';
-import RealEstatePage from './pages/RealEstatePage';
-import FamilyPage from './pages/FamilyPage';
-import MemberIncomePage from './pages/MemberIncomePage';
-import FirePlannerPage from './pages/FirePlannerPage';
-import DocumentsPage from './pages/DocumentsPage';
+import { PageSkeleton } from './components/ui';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
@@ -43,6 +15,37 @@ import { useAuth } from './context/AuthContext';
 import { useKeyboardShortcuts } from './utils/shortcuts';
 import { useModalKeyboard } from './utils/useModalKeyboard';
 import './index.css';
+
+// Each page is a separate chunk, loaded when first visited.
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const MutualFundsPage = lazy(() => import('./pages/MutualFundsPage'));
+const CorporateBondsPage = lazy(() => import('./pages/CorporateBondsPage'));
+const FixedDepositsPage = lazy(() => import('./pages/FixedDepositsPage'));
+const ProvidentFundPage = lazy(() => import('./pages/ProvidentFundPage'));
+const StocksPage = lazy(() => import('./pages/StocksPage'));
+const HomeLoansPage = lazy(() => import('./pages/HomeLoansPage'));
+const PersonalLoansPage = lazy(() => import('./pages/PersonalLoansPage'));
+const OverdraftsPage = lazy(() => import('./pages/OverdraftsPage'));
+const ProjectionsPage = lazy(() => import('./pages/ProjectionsPage'));
+const NPSPage = lazy(() => import('./pages/NPSPage'));
+const AlternateInvestmentsPage = lazy(() => import('./pages/AlternateInvestmentsPage'));
+const CreditCardsPage = lazy(() => import('./pages/CreditCardsPage'));
+const GoalsPage = lazy(() => import('./pages/GoalsPage'));
+const NetWorthPage = lazy(() => import('./pages/NetWorthPage'));
+const TaxCenterPage = lazy(() => import('./pages/TaxCenterPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const CashflowPage = lazy(() => import('./pages/CashflowPage'));
+const InsightsPage = lazy(() => import('./pages/InsightsPage'));
+const LedgerPage = lazy(() => import('./pages/LedgerPage'));
+const AccountsPage = lazy(() => import('./pages/AccountsPage'));
+const BudgetsPage = lazy(() => import('./pages/BudgetsPage'));
+const InsurancePage = lazy(() => import('./pages/InsurancePage'));
+const GoldPage = lazy(() => import('./pages/GoldPage'));
+const RealEstatePage = lazy(() => import('./pages/RealEstatePage'));
+const FamilyPage = lazy(() => import('./pages/FamilyPage'));
+const MemberIncomePage = lazy(() => import('./pages/MemberIncomePage'));
+const FirePlannerPage = lazy(() => import('./pages/FirePlannerPage'));
+const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
 
 function AppShell() {
   useKeyboardShortcuts();
@@ -70,6 +73,7 @@ function AppShell() {
       <TopBar onOpenMenu={() => setMobileOpen(true)} />
       <main className="main-content">
         <ErrorBoundary key={pathname}>
+        <Suspense fallback={<PageSkeleton />}>
         <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/mutual-funds" element={<MutualFundsPage />} />
@@ -103,6 +107,7 @@ function AppShell() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
         </ErrorBoundary>
       </main>
       </div>

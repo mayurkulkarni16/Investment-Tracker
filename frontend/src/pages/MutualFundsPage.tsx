@@ -7,7 +7,6 @@ import { formatCurrency, formatPercent, formatDate } from '../utils/format';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useAuth } from '../context/AuthContext';
-import { extractTextFromPDF, parseCASText } from '../utils/casParser';
 import type { ParsedCASFund } from '../utils/casParser';
 import RowActions from '../components/RowActions';
 import { FilterChips, PageSkeleton, SortableTh, Tabs } from '../components/ui';
@@ -211,6 +210,7 @@ export default function MutualFundsPage() {
     setSipImportLoading(true);
     setSipImportMessage('');
     try {
+      const { extractTextFromPDF, parseCASText } = await import('../utils/casParser');
       const text = await extractTextFromPDF(sipImportFile, sipImportPassword);
       const casFunds = parseCASText(text);
       const sipTxns = casFunds.map(f => {
@@ -282,6 +282,7 @@ export default function MutualFundsPage() {
     setImportLoading(true);
     setImportMessage('');
     try {
+      const { extractTextFromPDF, parseCASText } = await import('../utils/casParser');
       const text = await extractTextFromPDF(importFile, importPassword);
       const funds = parseCASText(text);
       if (funds.length === 0) {
