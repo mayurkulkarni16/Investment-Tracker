@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"time"
 
 	"investment-tracker/models"
@@ -272,12 +273,56 @@ func (s *GoalService) sipContributions(ctx context.Context, userID string) map[s
 
 // goalHolding is the current state of one linked investment. Unweighted
 // holdings do not influence the goal's derived return rate.
+//
+// Holdings that pay out cash on a schedule (bonds, alternate investments) set
+// flows and residual instead of growing value at the goal's rate: flows[m] is
+// the cash received in month m (reinvested at the goal's rate from then on) and
+// residual[m] is what the asset itself is still worth at month m.
 type goalHolding struct {
 	value, monthly, rate float64
 	unweighted           bool
+	flows, residual      []float64
 }
 
-func (s *GoalService) holding(ctx context.Context, li models.LinkedInvestment, sips map[string]float64, now, target time.Time) (goalHolding, bool) {
+// goalSearchMonths is how far ahead planGoal looks for the month a goal is reached.
+const goalSearchMonths = 600
+
+// goalSchedule maps dates to whole months from now. Cash dated in
+// (date(m-1), date(m)] lands in month m.
+type goalSchedule struct {
+	dates  []time.Time
+	target time.Time
+	months int
+}
+
+func newGoalSchedule(now, target time.Time, months int) goalSchedule {
+	h := goalSearchMonths
+	if months > h {
+		h = months
+	}
+	dates := make([]time.Time, h+1)
+	for m := range dates {
+		dates[m] = addMonthsClamped(now, m)
+	}
+	return goalSchedule{dates: dates, target: target, months: months}
+}
+
+func (g goalSchedule) horizon() int { return len(g.dates) - 1 }
+
+// index returns the month cash dated d lands in, or -1 beyond the horizon.
+// Cash due by the target date always counts by the target month.
+func (g goalSchedule) index(d time.Time) int {
+	m := sort.Search(len(g.dates), func(i int) bool { return !g.dates[i].Before(d) })
+	if m >= len(g.dates) {
+		return -1
+	}
+	if m > g.months && !d.After(g.target) {
+		m = g.months
+	}
+	return m
+}
+
+func (s *GoalService) holding(ctx context.Context, li models.LinkedInvestment, sips map[string]float64, now time.Time, sched goalSchedule) (goalHolding, bool) {
 	id, err := parseObjectID(li.InvestmentID)
 	if err != nil {
 		return goalHolding{}, false
@@ -341,8 +386,7 @@ func (s *GoalService) holding(ctx context.Context, li models.LinkedInvestment, s
 		if err != nil {
 			return goalHolding{}, false
 		}
-		NormalizeCorporateBond(bond)
-		return goalHolding{value: bond.RemainingPrincipal, rate: bond.CouponRate}, true
+		return bondGoalHolding(bond, now, sched), true
 	case "alternate_investment":
 		if s.altRepo == nil {
 			return goalHolding{}, false
@@ -351,45 +395,125 @@ func (s *GoalService) holding(ctx context.Context, li models.LinkedInvestment, s
 		if err != nil {
 			return goalHolding{}, false
 		}
-		return alternateGoalHolding(v, now, target), true
+		return alternateGoalHolding(v, now, sched), true
 	}
 	return goalHolding{}, false
 }
 
-// alternateGoalHolding counts the current book value plus the payouts still due
-// before the target date (or agreement end), spread evenly over the months to
-// the target as a monthly contribution. The book value already stands in for
-// any buyback. The asset's return is in its payouts, so it does not set the
-// goal's growth rate.
-func alternateGoalHolding(v *models.AlternateInvestment, now, target time.Time) goalHolding {
-	ComputeAlternateInvestment(v, now)
-	h := goalHolding{value: v.CurrentValue, unweighted: true}
-	months := monthsBetween(now, target)
-	if months <= 0 || !target.After(now) {
-		return h
+// bondGoalHolding counts the coupons and principal repayments still to come as
+// cash flows. Principal not yet repaid is held at face value.
+func bondGoalHolding(b *models.CorporateBond, now time.Time, g goalSchedule) goalHolding {
+	NormalizeCorporateBond(b)
+	n := g.horizon() + 1
+	h := goalHolding{value: b.RemainingPrincipal, rate: b.CouponRate, flows: make([]float64, n), residual: make([]float64, n)}
+	for _, p := range b.InterestPayouts {
+		if p.Status == models.PayoutPending && p.ScheduledDate.After(now) {
+			if i := g.index(p.ScheduledDate); i >= 0 {
+				h.flows[i] += p.Amount
+			}
+		}
 	}
-	h.monthly = pendingAltPayoutsBetween(v, now, target) / float64(months)
+	repaid := make([]float64, n)
+	for _, r := range b.PrincipalRepayments {
+		if r.Status == models.PayoutPending && r.ScheduledDate.After(now) {
+			if i := g.index(r.ScheduledDate); i >= 0 {
+				h.flows[i] += r.Amount
+				repaid[i] += r.Amount
+			}
+		}
+	}
+	remaining := b.RemainingPrincipal
+	for m := range h.residual {
+		remaining -= repaid[m]
+		h.residual[m] = math.Max(0, remaining)
+	}
+	return h
+}
+
+// alternateGoalHolding counts the payouts still to come as cash flows, plus the
+// pending buyback when the agreement ends within the horizon. Until then the
+// asset is held at its book value, so principal that wears away (or is never
+// returned) is not counted twice. The asset's return is in its payouts, so it
+// does not set the goal's growth rate.
+func alternateGoalHolding(v *models.AlternateInvestment, now time.Time, g goalSchedule) goalHolding {
+	ComputeAlternateInvestment(v, now)
+	n := g.horizon() + 1
+	h := goalHolding{value: v.CurrentValue, unweighted: true, flows: make([]float64, n), residual: make([]float64, n)}
+	end := g.dates[g.horizon()]
+	add := func(d time.Time, amount float64) {
+		if i := g.index(d); i >= 0 {
+			h.flows[i] += amount
+		}
+	}
+	for _, p := range v.Payouts {
+		if p.Status == models.PayoutPending && p.ScheduledDate.After(now) && !p.ScheduledDate.After(end) {
+			add(p.ScheduledDate, p.Amount)
+		}
+	}
+	if v.OpenEnded {
+		for i := len(v.Payouts); ; i++ {
+			d, amount := altScheduledPayout(v, i)
+			if d.After(end) {
+				break
+			}
+			if d.After(now) {
+				add(d, amount)
+			}
+		}
+	}
+
+	soldAt := n
+	if !v.OpenEnded && v.BuybackAmount > 0 && v.BuybackStatus == models.PayoutPending && v.AgreementEndDate.After(now) {
+		if i := g.index(v.AgreementEndDate); i >= 0 {
+			h.flows[i] += v.BuybackAmount
+			soldAt = i
+		}
+	}
+	for m := 0; m < soldAt && m < n; m++ {
+		h.residual[m] = altInvestmentBookValue(v, g.dates[m])
+	}
 	return h
 }
 
 // computeDerived fills in progress and projections. The goal is "on track" when
 // the current linked value plus ongoing contributions (active SIPs, PF/NPS
-// contributions), grown at the effective return, reaches the inflation-adjusted
-// target by the target date.
+// contributions) and scheduled payouts, grown at the effective return, reaches
+// the inflation-adjusted target by the target date.
 func (s *GoalService) computeDerived(ctx context.Context, goal *models.Goal, sips map[string]float64) {
 	now := time.Now()
 	if sips == nil {
 		sips = s.sipContributions(ctx, goal.UserID)
 	}
 
+	months := monthsBetween(now, goal.TargetDate)
+	if goal.TargetDate.Day() < now.Day() {
+		months--
+	}
+	if months < 0 {
+		months = 0
+	}
+	sched := newGoalSchedule(now, goal.TargetDate, months)
+
 	var current, monthly, rateNum, rateDen float64
+	var flows, residual []float64
 	for _, li := range goal.LinkedInvestments {
-		h, ok := s.holding(ctx, li, sips, now, goal.TargetDate)
+		h, ok := s.holding(ctx, li, sips, now, sched)
 		if !ok {
 			continue
 		}
 		share := li.AllocatedPct / 100
-		current += h.value * share
+		if h.residual != nil {
+			if flows == nil {
+				flows = make([]float64, sched.horizon()+1)
+				residual = make([]float64, sched.horizon()+1)
+			}
+			for m := range flows {
+				flows[m] += h.flows[m] * share
+				residual[m] += h.residual[m] * share
+			}
+		} else {
+			current += h.value * share
+		}
 		monthly += h.monthly * share
 		if h.unweighted {
 			continue
@@ -407,20 +531,13 @@ func (s *GoalService) computeDerived(ctx context.Context, goal *models.Goal, sip
 		}
 	}
 
-	months := monthsBetween(now, goal.TargetDate)
-	if goal.TargetDate.Day() < now.Day() {
-		months--
-	}
-	if months < 0 {
-		months = 0
-	}
-
 	plan := planGoal(goalInputs{
 		target: goal.TargetAmount, inflation: goal.InflationRate, rate: rate,
 		current: current, monthly: monthly, months: months,
+		flows: flows, residual: residual,
 	})
 
-	goal.CurrentValue = round2(current)
+	goal.CurrentValue = round2(plan.currentValue)
 	goal.MonthlyContribution = round2(monthly)
 	goal.EffectiveReturnRate = round1(rate)
 	goal.MonthsRemaining = months
@@ -443,9 +560,13 @@ type goalInputs struct {
 	target, inflation, rate float64
 	current, monthly        float64
 	months                  int
+	// Scheduled holdings, indexed by month from now: cash received in each
+	// month (reinvested at rate) and the value still held in the assets.
+	flows, residual []float64
 }
 
 type goalPlan struct {
+	currentValue                                float64
 	inflatedTarget, progressPct, projectedValue float64
 	monthlyNeeded, additionalNeeded, shortfall  float64
 	onTrack                                     bool
@@ -465,23 +586,25 @@ func planGoal(in goalInputs) goalPlan {
 		}
 		return (grow(m) - 1) / r * (1 + r)
 	}
-	trajectory := func(m int) float64 { return in.current*grow(m) + in.monthly*annuityDue(m) }
+	scheduled := scheduledGoalPath(in.flows, in.residual, r)
+	existing := func(m int) float64 { return in.current*grow(m) + scheduled(m) }
+	trajectory := func(m int) float64 { return existing(m) + in.monthly*annuityDue(m) }
 
-	p := goalPlan{inflatedTarget: inflAt(in.months), reachMonth: -1}
+	p := goalPlan{currentValue: existing(0), inflatedTarget: inflAt(in.months), reachMonth: -1}
 	if p.inflatedTarget > 0 {
-		p.progressPct = math.Round(in.current/p.inflatedTarget*10000) / 100
+		p.progressPct = math.Round(p.currentValue/p.inflatedTarget*10000) / 100
 	}
 	p.projectedValue = trajectory(in.months)
 
 	if in.months > 0 {
-		need := (p.inflatedTarget - in.current*grow(in.months)) / annuityDue(in.months)
+		need := (p.inflatedTarget - existing(in.months)) / annuityDue(in.months)
 		p.monthlyNeeded = math.Max(0, need)
 		p.additionalNeeded = math.Max(0, p.monthlyNeeded-in.monthly)
 	}
 	p.shortfall = math.Max(0, p.inflatedTarget-p.projectedValue)
-	p.onTrack = in.current >= p.inflatedTarget || p.projectedValue >= p.inflatedTarget*0.995
+	p.onTrack = p.currentValue >= p.inflatedTarget || p.projectedValue >= p.inflatedTarget*0.995
 
-	for m := 0; m <= 600; m++ {
+	for m := 0; m <= goalSearchMonths; m++ {
 		if trajectory(m) >= inflAt(m) {
 			p.reachMonth = m
 			break
@@ -500,4 +623,37 @@ func planGoal(in goalInputs) goalPlan {
 		p.points = append(p.points, models.GoalProjection{Month: m, Value: math.Round(trajectory(m))})
 	}
 	return p
+}
+
+// scheduledGoalPath returns the value of scheduled holdings at month m: cash
+// received so far, compounded at the monthly rate r, plus the residual value.
+func scheduledGoalPath(flows, residual []float64, r float64) func(int) float64 {
+	n := len(flows)
+	if len(residual) > n {
+		n = len(residual)
+	}
+	if n == 0 {
+		return func(int) float64 { return 0 }
+	}
+	path := make([]float64, n)
+	acc := 0.0
+	for m := 0; m < n; m++ {
+		acc *= 1 + r
+		if m < len(flows) {
+			acc += flows[m]
+		}
+		path[m] = acc
+		if m < len(residual) {
+			path[m] += residual[m]
+		}
+	}
+	return func(m int) float64 {
+		if m < 0 {
+			m = 0
+		}
+		if m >= n {
+			m = n - 1
+		}
+		return path[m]
+	}
 }

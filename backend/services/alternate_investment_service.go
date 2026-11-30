@@ -225,8 +225,8 @@ func applyAlternateInvestmentRequest(v *models.AlternateInvestment, req models.C
 		valuation = models.AltValuationStraightLine
 	}
 	if req.TenureMonths == 0 {
-		if valuation == models.AltValuationStraightLine {
-			return invalidf("straight-line valuation needs a fixed tenure; use 'at cost' or 'manual' for open-ended investments")
+		if valuation == models.AltValuationStraightLine && req.UsefulLifeMonths <= 0 {
+			return invalidf("straight-line valuation of an open-ended investment needs an expected useful life; set it or use 'at cost' or 'manual'")
 		}
 		if req.BuybackPercent > 0 {
 			return invalidf("a buyback needs a fixed tenure; set the tenure or remove the buyback")
@@ -242,6 +242,10 @@ func applyAlternateInvestmentRequest(v *models.AlternateInvestment, req models.C
 	v.OtherCharges = req.OtherCharges
 	v.PurchaseDate = purchaseDate
 	v.TenureMonths = req.TenureMonths
+	v.UsefulLifeMonths = 0
+	if req.TenureMonths == 0 && valuation == models.AltValuationStraightLine {
+		v.UsefulLifeMonths = req.UsefulLifeMonths
+	}
 	useAltCalendarSchedule(v)
 	v.MonthlyPayoutPerUnit = req.MonthlyPayoutPerUnit
 	v.BuybackPercent = req.BuybackPercent
@@ -439,15 +443,22 @@ func altInvestmentBookValue(v *models.AlternateInvestment, now time.Time) float6
 	if !now.After(v.PurchaseDate) {
 		return v.InvestmentAmount
 	}
-	if !now.Before(v.AgreementEndDate) {
-		return v.BuybackAmount
+	end, residual := v.AgreementEndDate, v.BuybackAmount
+	if v.TenureMonths <= 0 {
+		if v.UsefulLifeMonths <= 0 {
+			return v.InvestmentAmount
+		}
+		end, residual = addMonthsClamped(v.PurchaseDate, v.UsefulLifeMonths), 0
 	}
-	total := v.AgreementEndDate.Sub(v.PurchaseDate).Hours()
+	if !now.Before(end) {
+		return residual
+	}
+	total := end.Sub(v.PurchaseDate).Hours()
 	if total <= 0 {
-		return v.BuybackAmount
+		return residual
 	}
 	elapsed := now.Sub(v.PurchaseDate).Hours()
-	return round2(v.InvestmentAmount - (v.InvestmentAmount-v.BuybackAmount)*elapsed/total)
+	return round2(v.InvestmentAmount - (v.InvestmentAmount-residual)*elapsed/total)
 }
 
 // pendingAltPayoutsBetween sums the pending payouts scheduled in (from, to],

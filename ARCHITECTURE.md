@@ -866,11 +866,12 @@ When a principal repayment is marked as received:
 - Insight IDs are derived from the rule and entity (e.g. `goal-behind:<goalId>`) so they are stable across requests
 
 ### 8b. Goal Planning
-- Current value = linked investments × allocation % (FDs at accrued value)
+- Current value = linked investments × allocation % (FDs at accrued value; bonds at outstanding face value; alternate investments at book value)
 - Ongoing contributions = active SIPs on linked funds + PF/NPS contributions, × allocation %
-- Return = the goal's assumed rate, or (if 0/blank) the value-weighted long-term return of linked investments
+- **Scheduled holdings** (bonds, alternate investments) are not grown at the goal's return. Instead their future coupons, payouts, principal repayments and buybacks are added in the month they arrive and reinvested at the goal's return; whatever is still held (outstanding principal, or book value until the buyback) is added at its value in that month. Principal that wears away or is never returned (vehicle leasing, livestock) is therefore not counted twice
+- Return = the goal's assumed rate, or (if 0/blank) the value-weighted long-term return of linked investments (alternate investments don't set it)
 - Optional inflation rate: the target is treated as today's money and inflated to the target date
-- **On track** when current value + contributions, grown at that return, reach the (inflated) target by the target date; shortfall, projected completion date and additional monthly investment needed are derived from the same trajectory
+- **On track** when current value + contributions + scheduled cash, grown at that return, reach the (inflated) target by the target date; shortfall, projected completion date and additional monthly investment needed are derived from the same trajectory
 - An investment can't be allocated more than 100% across active goals
 
 ### 9. Tax Computation

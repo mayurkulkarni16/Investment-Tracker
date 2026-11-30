@@ -135,6 +135,7 @@ export interface AlternateInvestment {
   payout_start_date: string;
   schedule_version?: number;
   tenure_months: number; // 0 = open-ended
+  useful_life_months?: number; // open-ended straight-line only
   monthly_payout_per_unit: number;
   buyback_percent: number;
   buyback_amount: number;
@@ -180,6 +181,7 @@ export interface CreateAlternateInvestmentRequest {
   other_charges: number;
   purchase_date: string;
   tenure_months: number;
+  useful_life_months: number;
   monthly_payout_per_unit: number;
   buyback_percent: number;
   valuation_method: AltValuationMethod;

@@ -277,7 +277,10 @@ export default function GoalsPage() {
                   <option value="alternate_investment">Alternate Investment</option>
                 </select>
                 {linkForm.investment_type === 'alternate_investment' && (
-                  <small className="text-muted">Counts the current book value plus payouts still due before the goal date.</small>
+                  <small className="text-muted">Counts the payouts still due before the goal date (reinvested at the goal's return), plus the buyback if it is paid by then, otherwise the book value on the goal date. Principal that is not returned is not counted.</small>
+                )}
+                {linkForm.investment_type === 'corporate_bond' && (
+                  <small className="text-muted">Counts coupons and principal repaid before the goal date (reinvested at the goal's return). Principal maturing after the goal date counts at face value.</small>
                 )}
               </div>
               <div className="form-group">

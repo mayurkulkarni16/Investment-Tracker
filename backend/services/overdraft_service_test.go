@@ -88,16 +88,3 @@ func TestValidateOverdraft(t *testing.T) {
 		t.Error("closing an overdraft with a balance should fail")
 	}
 }
-
-func TestAlternateGoalHoldingSpreadsPendingPayouts(t *testing.T) {
-	v := newRental(t, ridojiRequest())
-	h := alternateGoalHolding(v, testNow, date(2027, time.January, 10))
-
-	// Payouts of 7000 fall on 5 Feb 2026 .. 5 Jan 2027: 12 in 12 months.
-	if h.monthly != 7000 {
-		t.Errorf("monthly = %v, want 7000", h.monthly)
-	}
-	if !h.unweighted || h.value != v.CurrentValue || h.value <= 0 {
-		t.Errorf("holding = %+v, want unweighted at current value %v", h, v.CurrentValue)
-	}
-}

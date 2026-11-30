@@ -405,7 +405,12 @@ func TestApplyAlternateInvestmentRequestOpenEndedValidation(t *testing.T) {
 	req := girCowRequest()
 	req.ValuationMethod = models.AltValuationStraightLine
 	if err := applyAlternateInvestmentRequest(&models.AlternateInvestment{}, req); err == nil {
-		t.Error("expected error for straight-line valuation without a tenure")
+		t.Error("expected error for open-ended straight-line valuation without a useful life")
+	}
+	req.UsefulLifeMonths = 120
+	cow := &models.AlternateInvestment{}
+	if err := applyAlternateInvestmentRequest(cow, req); err != nil || cow.UsefulLifeMonths != 120 {
+		t.Errorf("open-ended straight-line with a useful life: err=%v life=%d", err, cow.UsefulLifeMonths)
 	}
 
 	req = girCowRequest()
@@ -423,6 +428,28 @@ func TestApplyAlternateInvestmentRequestOpenEndedValidation(t *testing.T) {
 	}
 	if v.DailyYieldLitres != 0 {
 		t.Errorf("milk yield must only be kept for livestock")
+	}
+}
+
+func TestOpenEndedStraightLineDepreciatesOverUsefulLife(t *testing.T) {
+	req := girCowRequest()
+	req.ValuationMethod = models.AltValuationStraightLine
+	req.UsefulLifeMonths = 120
+	now := date(2026, time.November, 9)
+	v := newOpenEnded(t, req, now)
+
+	for _, tc := range []struct {
+		at   time.Time
+		want float64
+	}{
+		{now, 200000},
+		{date(2031, time.November, 9), 100000},
+		{date(2036, time.November, 9), 0},
+		{date(2040, time.January, 1), 0},
+	} {
+		if got := altInvestmentBookValue(v, tc.at); math.Abs(got-tc.want) > 100 {
+			t.Errorf("book value on %s = %v, want ~%v", tc.at.Format("2006-01-02"), got, tc.want)
+		}
 	}
 }
 

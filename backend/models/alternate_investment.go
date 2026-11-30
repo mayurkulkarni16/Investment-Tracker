@@ -31,7 +31,8 @@ const (
 type AltValuationMethod string
 
 const (
-	// Straight-line from purchase cost down to the buyback value over the term.
+	// Straight-line from purchase cost down to the buyback value over the term,
+	// or down to nil over the useful life of an open-ended investment.
 	AltValuationStraightLine AltValuationMethod = "straight_line"
 	// Held at the purchase cost until a buyback is received.
 	AltValuationAtCost AltValuationMethod = "at_cost"
@@ -76,7 +77,8 @@ type AlternateInvestment struct {
 	PurchaseDate         time.Time          `json:"purchase_date" bson:"purchase_date"`
 	PayoutStartDate      time.Time          `json:"payout_start_date" bson:"payout_start_date"`
 	ScheduleVersion      int                `json:"schedule_version,omitempty" bson:"schedule_version,omitempty"`
-	TenureMonths         int                `json:"tenure_months" bson:"tenure_months"` // 0 = open-ended
+	TenureMonths         int                `json:"tenure_months" bson:"tenure_months"`                     // 0 = open-ended
+	UsefulLifeMonths     int                `json:"useful_life_months" bson:"useful_life_months,omitempty"` // open-ended straight-line: months to depreciate to nil
 	MonthlyPayoutPerUnit float64            `json:"monthly_payout_per_unit" bson:"monthly_payout_per_unit"`
 	BuybackPercent       float64            `json:"buyback_percent" bson:"buyback_percent"`
 	BuybackAmount        float64            `json:"buyback_amount" bson:"buyback_amount"`
@@ -147,6 +149,7 @@ type CreateAlternateInvestmentRequest struct {
 	PurchaseDate         string             `json:"purchase_date" binding:"required"`
 	PayoutStartDate      string             `json:"payout_start_date"` // Legacy clients only; ignored.
 	TenureMonths         int                `json:"tenure_months" binding:"min=0,max=240"`
+	UsefulLifeMonths     int                `json:"useful_life_months" binding:"min=0,max=600"`
 	MonthlyPayoutPerUnit float64            `json:"monthly_payout_per_unit" binding:"required,gt=0"`
 	BuybackPercent       float64            `json:"buyback_percent" binding:"min=0,max=100"`
 	ValuationMethod      AltValuationMethod `json:"valuation_method" binding:"omitempty,oneof=straight_line at_cost manual"`

@@ -47,11 +47,14 @@ const ASSET_TYPE_KEYS = Object.keys(ASSET_TYPES) as AltAssetType[];
 
 const unitsLabel = (type: AltAssetType, n: number) => `${n} ${n === 1 ? ASSET_TYPES[type].unit : ASSET_TYPES[type].units}`;
 
+// Expected productive life used to depreciate an open-ended asset to nil.
+const DEFAULT_USEFUL_LIFE_MONTHS = 120;
+
 // Defaults applied when a new investment's asset type is chosen.
-const TYPE_DEFAULTS: Record<AltAssetType, Pick<CreateAlternateInvestmentRequest, 'gst_percent' | 'tenure_months' | 'buyback_percent' | 'valuation_method'>> = {
-  vehicle: { gst_percent: 5, tenure_months: 48, buyback_percent: 10, valuation_method: 'straight_line' },
-  livestock: { gst_percent: 0, tenure_months: 0, buyback_percent: 0, valuation_method: 'at_cost' },
-  other: { gst_percent: 0, tenure_months: 12, buyback_percent: 0, valuation_method: 'straight_line' },
+const TYPE_DEFAULTS: Record<AltAssetType, Pick<CreateAlternateInvestmentRequest, 'gst_percent' | 'tenure_months' | 'useful_life_months' | 'buyback_percent' | 'valuation_method'>> = {
+  vehicle: { gst_percent: 5, tenure_months: 48, useful_life_months: 0, buyback_percent: 10, valuation_method: 'straight_line' },
+  livestock: { gst_percent: 0, tenure_months: 0, useful_life_months: DEFAULT_USEFUL_LIFE_MONTHS, buyback_percent: 0, valuation_method: 'straight_line' },
+  other: { gst_percent: 0, tenure_months: 12, useful_life_months: 0, buyback_percent: 0, valuation_method: 'straight_line' },
 };
 
 const emptyForm: CreateAlternateInvestmentRequest = {
@@ -69,7 +72,7 @@ interface Preset {
 
 const EZU_NOTE = 'Enter the price (incl. GST), monthly payout, tenure and buyback from your EZU Electric agreement.';
 const RIDOJI_NOTE = 'Enter the price (incl. GST), monthly payout, tenure and buyback from your Ridoji agreement.';
-const AMRUTHA_NOTE = 'Enter current prices and monthly payout. The Amrutha Farms brochure (Nov 2026) does not state a fixed term, so this is open-ended and held at cost.';
+const AMRUTHA_NOTE = 'Enter current prices and monthly payout. The Amrutha Farms brochure (Nov 2026) does not state a fixed term or return the purchase price, so this is open-ended and the cow is written down to nil over its expected useful life.';
 const PRESETS: Preset[] = [
   {
     label: 'EZU Electric', note: EZU_NOTE,
@@ -78,11 +81,11 @@ const PRESETS: Preset[] = [
   { label: 'Ridoji', note: RIDOJI_NOTE, values: { asset_type: 'vehicle', provider: 'Ridoji', asset_name: '', gst_percent: 5 } },
   {
     label: 'Amrutha Farms · Gir cow', note: AMRUTHA_NOTE,
-    values: { asset_type: 'livestock', provider: 'Amrutha Farms', asset_name: 'Gir', units: 1, gst_percent: 0, tenure_months: 0, buyback_percent: 0, valuation_method: 'at_cost', daily_yield_litres: 15 },
+    values: { asset_type: 'livestock', provider: 'Amrutha Farms', asset_name: 'Gir', units: 1, gst_percent: 0, tenure_months: 0, buyback_percent: 0, valuation_method: 'straight_line', useful_life_months: DEFAULT_USEFUL_LIFE_MONTHS, daily_yield_litres: 15 },
   },
   {
     label: 'Amrutha Farms · Jersey cow', note: AMRUTHA_NOTE,
-    values: { asset_type: 'livestock', provider: 'Amrutha Farms', asset_name: 'Jersey', units: 1, gst_percent: 0, tenure_months: 0, buyback_percent: 0, valuation_method: 'at_cost', daily_yield_litres: 30 },
+    values: { asset_type: 'livestock', provider: 'Amrutha Farms', asset_name: 'Jersey', units: 1, gst_percent: 0, tenure_months: 0, buyback_percent: 0, valuation_method: 'straight_line', useful_life_months: DEFAULT_USEFUL_LIFE_MONTHS, daily_yield_litres: 30 },
   },
 ];
 // Quick Fill value for a plan not in PRESETS: clears preset values.
@@ -97,6 +100,7 @@ const VALUATION_LABELS: Record<AltValuationMethod, string> = {
   at_cost: 'Hold at purchase cost',
   manual: 'Enter current value manually',
 };
+const OPEN_ENDED_STRAIGHT_LINE_LABEL = 'Straight-line down to nil over its useful life';
 
 // Local (not UTC) date as YYYY-MM-DD, so "today" is correct in IST.
 const todayInput = () => {
@@ -134,7 +138,7 @@ const formFromInvestment = (v: AlternateInvestment): CreateAlternateInvestmentRe
   asset_type: v.asset_type || 'vehicle', provider: v.provider, asset_name: v.asset_name, units: v.units,
   unit_price: v.unit_price, gst_percent: v.gst_percent, other_charges: v.other_charges,
   purchase_date: toInputDate(v.purchase_date),
-  tenure_months: v.tenure_months, monthly_payout_per_unit: v.monthly_payout_per_unit,
+  tenure_months: v.tenure_months, useful_life_months: v.useful_life_months || 0, monthly_payout_per_unit: v.monthly_payout_per_unit,
   buyback_percent: v.buyback_percent, valuation_method: v.valuation_method || 'straight_line',
   manual_value: v.manual_value || 0, daily_yield_litres: v.daily_yield_litres || 0, price_per_litre: v.price_per_litre || 0,
   identifiers: v.identifiers || [], agreement_number: v.agreement_number, notes: v.notes,
@@ -230,7 +234,7 @@ export default function AlternateInvestmentsPage() {
     if (openEnded) {
       setForm({
         ...form, tenure_months: 0, buyback_percent: 0,
-        valuation_method: form.valuation_method === 'straight_line' ? 'at_cost' : form.valuation_method,
+        useful_life_months: form.useful_life_months || DEFAULT_USEFUL_LIFE_MONTHS,
       });
     } else {
       setForm({ ...form, tenure_months: 12 });
@@ -333,9 +337,14 @@ export default function AlternateInvestmentsPage() {
   const firstPayout = previewSchedule?.payouts[0];
   const lastPayout = previewSchedule?.payouts.at(-1);
   const previewPayoutTotal = previewSchedule?.payouts.reduce((sum, p) => sum + p.amount, 0);
+  const openEndedValueAfterYear = form.valuation_method === 'manual'
+    ? form.manual_value
+    : form.valuation_method === 'straight_line'
+      ? previewInvestment * Math.max(0, 1 - 12 / Math.max(form.useful_life_months, 1))
+      : previewInvestment;
   const previewIrr = previewSchedule && lastPayout
     ? impliedAnnualReturn(roundPayout(previewInvestment), previewSchedule.purchase, previewSchedule.payouts, openEnded
-      ? { date: previewSchedule.yearEnd, amount: form.valuation_method === 'manual' ? form.manual_value : previewInvestment }
+      ? { date: previewSchedule.yearEnd, amount: openEndedValueAfterYear }
       : { date: lastPayout.date, amount: previewBuyback })
     : null;
   const previewMilkRevenue = form.asset_type === 'livestock' ? form.units * form.daily_yield_litres * form.price_per_litre * 30 : 0;
@@ -482,7 +491,7 @@ export default function AlternateInvestmentsPage() {
                 {v.billing_start_date && (
                   <p className="text-muted text-sm mb-2">Billing from {calendarDateFormat.format(new Date(v.billing_start_date))}; payouts on the 5th after each billing month.</p>
                 )}
-                {v.open_ended && <p className="text-muted text-sm mb-2">Open-ended: the schedule always runs 12 months ahead.</p>}
+                {v.open_ended && <p className="text-muted text-sm mb-2">Open-ended: the schedule always runs 12 months ahead.{v.valuation_method === 'straight_line' && v.useful_life_months ? ` Book value falls to nil over ${v.useful_life_months} months.` : ''}</p>}
                 <div className="table-container mb-4" style={{ maxHeight: 420, overflowY: 'auto' }}>
                   <table>
                     <thead><tr><th>#</th><th>Scheduled</th><th className="num">Amount</th><th>Status</th><th>Received</th><th>Action</th></tr></thead>
@@ -649,10 +658,17 @@ export default function AlternateInvestmentsPage() {
                   <label htmlFor="alt-valuation">Book Value Method</label>
                   <select id="alt-valuation" value={form.valuation_method} onChange={e => setForm({ ...form, valuation_method: e.target.value as AltValuationMethod })}>
                     {(Object.keys(VALUATION_LABELS) as AltValuationMethod[]).map(m => (
-                      <option key={m} value={m} disabled={m === 'straight_line' && openEnded}>{VALUATION_LABELS[m]}</option>
+                      <option key={m} value={m}>{m === 'straight_line' && openEnded ? OPEN_ENDED_STRAIGHT_LINE_LABEL : VALUATION_LABELS[m]}</option>
                     ))}
                   </select>
                 </div>
+                {openEnded && form.valuation_method === 'straight_line' && (
+                  <div className="form-group">
+                    <label htmlFor="alt-useful-life">Expected Useful Life (months)</label>
+                    <input id="alt-useful-life" type="number" min={1} max={600} step={1} required value={form.useful_life_months || ''} onChange={e => setForm({ ...form, useful_life_months: parseInt(e.target.value) || 0 })} />
+                    <small className="text-muted">How long the {meta.unit} is expected to keep earning. None of the purchase price comes back, so book value falls to nil over this period.</small>
+                  </div>
+                )}
                 {form.valuation_method === 'manual' && (
                   <div className="form-group">
                     <label>Current Value (₹)</label>
