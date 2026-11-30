@@ -1,26 +1,46 @@
 package routes
 
 import (
+	"time"
+
 	"investment-tracker/config"
 	"investment-tracker/container"
 	"investment-tracker/middleware"
+	"investment-tracker/services"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/time/rate"
 )
+
+const defaultBodyLimit = 1 << 20
+
+// largeBodyRoutes accept uploads or imports bigger than defaultBodyLimit.
+var largeBodyRoutes = map[string]int64{
+	"/api/v1/backup/restore":            32 << 20,
+	"/api/v1/mutual-funds/import":       16 << 20,
+	"/api/v1/provident-fund/:id/import": 16 << 20,
+	"/api/v1/stocks/import-broker":      6 << 20,
+	"/api/v1/documents":                 services.MaxDocumentBytes + 1<<20,
+}
 
 // Register sets up all API routes on the given router.
 func Register(r *gin.Engine, c *container.Container, cfg *config.Config) {
-	// Public auth routes
+	r.Use(middleware.SecurityHeaders(), middleware.BodyLimit(defaultBodyLimit, largeBodyRoutes))
+
+	r.GET("/healthz", c.HealthHandler.Check)
+
+	// Public auth routes, rate limited per client IP.
 	auth := r.Group("/api/v1/auth")
 	{
-		auth.POST("/signup", c.AuthHandler.Signup)
-		auth.POST("/login", c.AuthHandler.Login)
-		auth.POST("/forgot-password", c.AuthHandler.ForgotPassword)
-		auth.POST("/reset-password", c.AuthHandler.ResetPassword)
+		auth.GET("/config", c.AuthHandler.Config)
+		auth.POST("/signup", middleware.RateLimit(rate.Every(time.Minute), 5), c.AuthHandler.Signup)
+		auth.POST("/login", middleware.RateLimit(rate.Every(6*time.Second), 10), c.AuthHandler.Login)
+		auth.POST("/forgot-password", middleware.RateLimit(rate.Every(time.Minute), 5), c.AuthHandler.ForgotPassword)
+		auth.POST("/reset-password", middleware.RateLimit(rate.Every(6*time.Second), 10), c.AuthHandler.ResetPassword)
 	}
 
 	api := r.Group("/api/v1")
-	api.Use(middleware.AuthRequired(cfg))
+	api.Use(middleware.AuthRequired(cfg, c.UserRepo))
 	api.Use(middleware.ViewOnlyCheck())
 	api.Use(middleware.ScopeToEffectiveUser())
 	{

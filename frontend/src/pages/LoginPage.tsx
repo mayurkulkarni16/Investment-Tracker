@@ -2,10 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiErrorMessage } from '../utils/errors';
+import { useSignupEnabled } from '../utils/useSignupEnabled';
 import AuthLayout from '../components/AuthLayout';
 
 export default function LoginPage() {
   const { login } = useAuth();
+  const signupEnabled = useSignupEnabled();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -43,7 +45,7 @@ export default function LoginPage() {
       </form>
       <div className="auth-links">
         <Link to="/forgot-password">Forgot password?</Link>
-        <span>Don't have an account? <Link to="/signup">Sign up</Link></span>
+        {signupEnabled && <span>Don't have an account? <Link to="/signup">Sign up</Link></span>}
       </div>
     </AuthLayout>
   );

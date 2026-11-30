@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
-import { authApi, type User } from '../api/auth';
+import { authApi, type AuthResponse, type User } from '../api/auth';
 import { AuthContext } from './AuthContext';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -27,19 +27,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [token]);
 
+  const startSession = useCallback((data: AuthResponse) => {
+    localStorage.setItem('auth_token', data.token);
+    setToken(data.token);
+    setUser(data.user);
+  }, []);
+
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login({ email, password });
-    localStorage.setItem('auth_token', res.data.token);
-    setToken(res.data.token);
-    setUser(res.data.user);
-  }, []);
+    startSession(res.data);
+  }, [startSession]);
 
   const signup = useCallback(async (name: string, email: string, password: string) => {
     const res = await authApi.signup({ name, email, password });
-    localStorage.setItem('auth_token', res.data.token);
-    setToken(res.data.token);
-    setUser(res.data.user);
-  }, []);
+    startSession(res.data);
+  }, [startSession]);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const res = await authApi.changePassword({ current_password: currentPassword, new_password: newPassword });
+    const { token: next, user: updated } = res.data;
+    if (next && updated) startSession({ token: next, user: updated });
+  }, [startSession]);
 
   const logout = useCallback(() => {
     localStorage.removeItem('auth_token');
@@ -63,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={{
       user, token, isAdmin, isViewOnly, viewAsUserId, loading,
-      login, signup, logout, setViewAsUser, updateUser,
+      login, signup, changePassword, logout, setViewAsUser, updateUser,
     }}>
       {children}
     </AuthContext.Provider>

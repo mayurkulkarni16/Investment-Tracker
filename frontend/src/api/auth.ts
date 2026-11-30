@@ -14,7 +14,13 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface AuthConfig {
+  signupEnabled: boolean;
+}
+
 export const authApi = {
+  getConfig: () => api.get<AuthConfig>('/auth/config'),
+
   signup: (data: { name: string; email: string; password: string }) =>
     api.post<AuthResponse>('/auth/signup', data),
 
@@ -31,8 +37,9 @@ export const authApi = {
 
   updateMe: (data: { name: string }) => api.put<User>('/auth/me', data),
 
+  // Signs out other sessions; the response carries a fresh token for this one.
   changePassword: (data: { current_password: string; new_password: string }) =>
-    api.put('/auth/change-password', data),
+    api.put<Partial<AuthResponse> & { message: string }>('/auth/change-password', data),
 
   getUsers: () => api.get<User[]>('/auth/users'),
 };

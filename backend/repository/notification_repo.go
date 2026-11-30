@@ -18,10 +18,8 @@ type NotificationRepo struct {
 
 func NewNotificationRepo(db *mongo.Database) *NotificationRepo {
 	coll := db.Collection("notifications")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	// Partial so that legacy notifications without a dedupe key don't conflict.
-	_, _ = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+	ensureIndex(coll, mongo.IndexModel{
 		Keys: bson.D{{Key: "user_id", Value: 1}, {Key: "dedupe_key", Value: 1}},
 		Options: options.Index().SetUnique(true).
 			SetPartialFilterExpression(bson.M{"dedupe_key": bson.M{"$exists": true}}),

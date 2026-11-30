@@ -12,7 +12,7 @@ import NotificationSettingsCard from '../components/NotificationSettingsCard';
 import { PageSkeleton } from '../components/ui';
 
 export default function SettingsPage() {
-  const { user, updateUser, viewAsUserId } = useAuth();
+  const { user, updateUser, changePassword, viewAsUserId } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -220,8 +220,8 @@ export default function SettingsPage() {
           }
           setChangingPw(true);
           try {
-            await authApi.changePassword({ current_password: pwForm.current_password, new_password: pwForm.new_password });
-            toast('Password changed');
+            await changePassword(pwForm.current_password, pwForm.new_password);
+            toast('Password changed. Other devices have been signed out.');
             setPwForm({ current_password: '', new_password: '', confirm_password: '' });
           } catch (err) {
             toast(apiErrorMessage(err, 'Failed to change password'), 'error');

@@ -2,10 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiErrorMessage } from '../utils/errors';
+import { useSignupEnabled } from '../utils/useSignupEnabled';
 import AuthLayout from '../components/AuthLayout';
 
 export default function SignupPage() {
   const { signup } = useAuth();
+  const signupEnabled = useSignupEnabled();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,6 +31,18 @@ export default function SignupPage() {
       setLoading(false);
     }
   };
+
+  if (signupEnabled === false) {
+    return (
+      <AuthLayout>
+        <h2>Sign-up is closed</h2>
+        <p className="text-muted">New accounts can't be created on this server. Ask the administrator for access.</p>
+        <div className="auth-links">
+          <span>Already have an account? <Link to="/login">Sign in</Link></span>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout>

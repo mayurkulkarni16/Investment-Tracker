@@ -1,17 +1,33 @@
 package middleware
 
 import (
+	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 
 	"investment-tracker/config"
+	"investment-tracker/models"
 	"investment-tracker/repository"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
-func AuthRequired(cfg *config.Config) gin.HandlerFunc {
+// UserLookup loads the account behind a token so revoked sessions and role
+// changes take effect immediately.
+type UserLookup interface {
+	GetByID(ctx context.Context, id primitive.ObjectID) (*models.User, error)
+}
+
+func AuthRequired(cfg *config.Config, users UserLookup) gin.HandlerFunc {
+	parser := jwt.NewParser(
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+	)
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -27,30 +43,47 @@ func AuthRequired(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		tokenString := parts[1]
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
+		claims := jwt.MapClaims{}
+		token, err := parser.ParseWithClaims(parts[1], claims, func(*jwt.Token) (interface{}, error) {
 			return []byte(cfg.JWTSecret), nil
 		})
-
 		if err != nil || !token.Valid {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
 			c.Abort()
 			return
 		}
 
-		claims, ok := token.Claims.(jwt.MapClaims)
-		if !ok {
+		uid, _ := claims["user_id"].(string)
+		oid, err := primitive.ObjectIDFromHex(uid)
+		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
 			c.Abort()
 			return
 		}
 
-		c.Set("user_id", claims["user_id"])
-		c.Set("user_email", claims["email"])
-		c.Set("user_role", claims["role"])
+		user, err := users.GetByID(c.Request.Context(), oid)
+		if err != nil {
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+			} else {
+				log.Printf("auth: loading user %s: %v", uid, err)
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Service temporarily unavailable"})
+			}
+			c.Abort()
+			return
+		}
+
+		// Tokens issued before token versions existed carry no "tv" claim.
+		tv, _ := claims["tv"].(float64)
+		if int(tv) != user.TokenVersion {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Session expired, please log in again"})
+			c.Abort()
+			return
+		}
+
+		c.Set("user_id", uid)
+		c.Set("user_email", user.Email)
+		c.Set("user_role", string(user.Role))
 		c.Next()
 	}
 }

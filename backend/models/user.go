@@ -19,8 +19,9 @@ type User struct {
 	PasswordHash     string             `json:"-" bson:"password_hash"`
 	Name             string             `json:"name" bson:"name"`
 	Role             UserRole           `json:"role" bson:"role"`
-	ResetToken       string             `json:"-" bson:"reset_token,omitempty"`
+	ResetToken       string             `json:"-" bson:"reset_token,omitempty"` // SHA-256 hex of the emailed token
 	ResetTokenExpiry *time.Time         `json:"-" bson:"reset_token_expiry,omitempty"`
+	TokenVersion     int                `json:"-" bson:"token_version,omitempty"` // embedded in JWTs; bumping it revokes issued tokens
 	CreatedAt        time.Time          `json:"created_at" bson:"created_at"`
 	UpdatedAt        time.Time          `json:"updated_at" bson:"updated_at"`
 }
@@ -57,4 +58,8 @@ type UpdateProfileRequest2 struct {
 type AuthResponse struct {
 	Token string `json:"token"`
 	User  User   `json:"user"`
+}
+
+type AuthConfigResponse struct {
+	SignupEnabled bool `json:"signupEnabled"`
 }

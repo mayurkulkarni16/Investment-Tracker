@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"investment-tracker/models"
@@ -21,6 +22,16 @@ type OwnedRepo[T any] struct {
 
 func NewOwnedRepo[T any](db *mongo.Database, name string, sort bson.D) *OwnedRepo[T] {
 	return &OwnedRepo[T]{collection: db.Collection(name), sort: sort}
+}
+
+// ensureIndex creates an index and logs (rather than fails) on error, so that
+// existing data a new index rejects doesn't block startup.
+func ensureIndex(coll *mongo.Collection, model mongo.IndexModel) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := coll.Indexes().CreateOne(ctx, model); err != nil {
+		log.Printf("%s: creating index: %v", coll.Name(), err)
+	}
 }
 
 func (r *OwnedRepo[T]) Collection() *mongo.Collection { return r.collection }
@@ -135,9 +146,7 @@ func NewTaxSettingsRepo(db *mongo.Database) *TaxSettingsRepo {
 
 func NewMemberIncomeRepo(db *mongo.Database) *MemberIncomeRepo {
 	r := NewOwnedRepo[models.MemberIncome](db, "member_incomes", bson.D{{Key: "fy", Value: 1}})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, _ = r.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+	ensureIndex(r.collection, mongo.IndexModel{
 		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "profile_id", Value: 1}, {Key: "fy", Value: 1}},
 		Options: options.Index().SetUnique(true),
 	})
@@ -166,9 +175,7 @@ func NewPropertyRepo(db *mongo.Database) *PropertyRepo {
 
 func NewProfileAssignmentRepo(db *mongo.Database) *ProfileAssignmentRepo {
 	r := NewOwnedRepo[models.ProfileAssignment](db, "profile_assignments", nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, _ = r.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+	ensureIndex(r.collection, mongo.IndexModel{
 		Keys:    bson.D{{Key: "user_id", Value: 1}, {Key: "asset_type", Value: 1}, {Key: "asset_id", Value: 1}},
 		Options: options.Index().SetUnique(true),
 	})

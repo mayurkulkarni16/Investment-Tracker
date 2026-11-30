@@ -38,7 +38,7 @@ type Container struct {
 	BackupHandler              *handlers.BackupHandler
 	CashflowHandler            *handlers.CashflowHandler
 	InsightsHandler            *handlers.InsightsHandler
-
+	HealthHandler              *handlers.HealthHandler
 	// Personal finance
 	AccountHandler      *handlers.AccountHandler
 	InsuranceHandler    *handlers.InsuranceHandler
@@ -50,6 +50,7 @@ type Container struct {
 	BrokerImportHandler *handlers.BrokerImportHandler
 
 	// Services exposed for use in main (seeding, scheduling, etc.)
+	UserRepo        *repository.UserRepo
 	AuthService     *services.AuthService
 	MFService       *services.MutualFundService
 	StockService    *services.StockService
@@ -178,6 +179,7 @@ func New(db *mongo.Database, cfg *config.Config) *Container {
 		BackupHandler:              handlers.NewBackupHandler(backupService),
 		CashflowHandler:            handlers.NewCashflowHandler(cashflowService),
 		InsightsHandler:            handlers.NewInsightsHandler(insightsService),
+		HealthHandler:              handlers.NewHealthHandler(db),
 
 		AccountHandler:      handlers.NewAccountHandler(accountService, budgetService),
 		InsuranceHandler:    handlers.NewInsuranceHandler(insuranceService),
@@ -188,6 +190,7 @@ func New(db *mongo.Database, cfg *config.Config) *Container {
 		DocumentHandler:     handlers.NewDocumentHandler(documentService),
 		BrokerImportHandler: handlers.NewBrokerImportHandler(brokerImportService),
 
+		UserRepo:        userRepo,
 		AuthService:     authService,
 		MFService:       mfService,
 		StockService:    stockService,

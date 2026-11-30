@@ -5,7 +5,10 @@ services:
     rootDir: backend
     buildCommand: go build -o server .
     startCommand: ./server
+    healthCheckPath: /healthz
     envVars:
+      - key: GIN_MODE
+        value: release
       - key: MONGO_URI
         sync: false
       - key: DB_NAME

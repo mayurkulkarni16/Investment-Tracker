@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"investment-tracker/models"
@@ -18,6 +19,11 @@ func NewAuthHandler(service *services.AuthService) *AuthHandler {
 }
 
 func (h *AuthHandler) Signup(c *gin.Context) {
+	if !h.service.SignupEnabled() {
+		c.JSON(http.StatusForbidden, gin.H{"error": services.ErrSignupDisabled.Error()})
+		return
+	}
+
 	var req models.SignupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -26,11 +32,20 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 
 	resp, err := h.service.Signup(c.Request.Context(), req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		status := http.StatusBadRequest
+		if errors.Is(err, services.ErrSignupDisabled) {
+			status = http.StatusForbidden
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusCreated, resp)
+}
+
+// Config tells clients which public auth features are available.
+func (h *AuthHandler) Config(c *gin.Context) {
+	c.JSON(http.StatusOK, models.AuthConfigResponse{SignupEnabled: h.service.SignupEnabled()})
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -115,12 +130,14 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	userID, _ := c.Get("user_id")
-	if err := h.service.ChangePassword(c.Request.Context(), userID.(string), req); err != nil {
+	resp, err := h.service.ChangePassword(c.Request.Context(), userID.(string), req)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Password changed successfully"})
+	// Other sessions are signed out; the caller continues with the new token.
+	c.JSON(http.StatusOK, gin.H{"message": "Password changed successfully", "token": resp.Token, "user": resp.User})
 }
 
 func (h *AuthHandler) GetAllUsers(c *gin.Context) {
