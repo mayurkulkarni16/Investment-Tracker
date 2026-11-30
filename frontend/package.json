@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
     "test:sms": "node --test tests/sms.test.mjs",
     "test:ledger": "node --test tests/ledger-matching.test.mjs",
     "android:sync": "npm run build:android && cap sync android",
