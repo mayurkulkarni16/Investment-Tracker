@@ -300,11 +300,11 @@ func applyInstallmentEdits(inst *models.SIPInstallment, req models.ResolveSIPIns
 func (s *SIPService) settle(ctx context.Context, sip *models.SIP, inst *models.SIPInstallment, status string) error {
 	switch status {
 	case models.SIPInstallmentSuccess:
-		txnID, err := s.addFundTransaction(ctx, sip, inst)
+		txnID, existing, err := s.addFundTransaction(ctx, sip, inst)
 		if err != nil {
 			return err
 		}
-		inst.TransactionID = txnID
+		inst.TransactionID, inst.ExistingTransaction = txnID, existing
 		sip.CompletedInstallments++
 		sip.TotalInvested += inst.Amount
 	case models.SIPInstallmentFailed, models.SIPInstallmentSkipped:
@@ -321,7 +321,7 @@ func (s *SIPService) settle(ctx context.Context, sip *models.SIP, inst *models.S
 func (s *SIPService) unsettle(ctx context.Context, sip *models.SIP, inst *models.SIPInstallment) error {
 	switch inst.Status {
 	case models.SIPInstallmentSuccess:
-		if inst.TransactionID != "" {
+		if inst.TransactionID != "" && !inst.ExistingTransaction {
 			if err := s.removeFundTransaction(ctx, sip, inst.TransactionID); err != nil {
 				return err
 			}
@@ -333,7 +333,7 @@ func (s *SIPService) unsettle(ctx context.Context, sip *models.SIP, inst *models
 	}
 	sip.TotalInstallments = max(0, sip.TotalInstallments-1)
 	inst.Status = models.SIPInstallmentPending
-	inst.TransactionID = ""
+	inst.TransactionID, inst.ExistingTransaction = "", false
 	return nil
 }
 
@@ -353,10 +353,23 @@ func (s *SIPService) linkedFund(ctx context.Context, sip *models.SIP) (*models.M
 	return mf, err
 }
 
-func (s *SIPService) addFundTransaction(ctx context.Context, sip *models.SIP, inst *models.SIPInstallment) (string, error) {
+// addFundTransaction records a successful installment in the linked fund and
+// returns the transaction's ID. If the fund already holds that purchase (for
+// example from a CAS import), it is linked instead of added again, and
+// existing is true.
+func (s *SIPService) addFundTransaction(ctx context.Context, sip *models.SIP, inst *models.SIPInstallment) (txnID string, existing bool, err error) {
 	mf, err := s.linkedFund(ctx, sip)
 	if err != nil || mf == nil {
-		return "", err
+		return "", false, err
+	}
+	// Automatic installments are dated on the SIP date, while statements show
+	// the allotment date a few days later; manual entries must match the day.
+	window := time.Duration(0)
+	if inst.Auto {
+		window = sipFundTxnMatchWindow
+	}
+	if id := matchingFundTransaction(mf, sip, inst, window); id != "" {
+		return id, true, nil
 	}
 	txn := models.MFTransaction{
 		TransactionID: uuid.New().String(),
@@ -373,9 +386,34 @@ func (s *SIPService) addFundTransaction(ctx context.Context, sip *models.SIP, in
 	mf.Transactions = append(mf.Transactions, txn)
 	recalculateFund(mf)
 	if err := s.mfRepo.Update(ctx, mf); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return txn.TransactionID, nil
+	return txn.TransactionID, false, nil
+}
+
+// matchingFundTransaction finds the fund purchase that inst records: within
+// window of its date, for about the same amount, and not already linked to
+// another installment of the SIP. It returns "" if there is none.
+func matchingFundTransaction(mf *models.MutualFund, sip *models.SIP, inst *models.SIPInstallment, window time.Duration) string {
+	linked := map[string]bool{}
+	for _, other := range sip.Installments {
+		if other.InstallmentID != inst.InstallmentID && other.TransactionID != "" {
+			linked[other.TransactionID] = true
+		}
+	}
+	day := altCalendarDate(inst.Date)
+	best, bestGap := "", window+1
+	for _, t := range mf.Transactions {
+		if t.TransactionID == "" || linked[t.TransactionID] ||
+			(t.Type != models.TransactionPurchase && t.Type != models.TransactionSIP) {
+			continue
+		}
+		gap := absDuration(altCalendarDate(t.Date).Sub(day))
+		if gap <= window && gap < bestGap && math.Abs(t.Amount-inst.Amount) <= inst.Amount*sipFundTxnAmountTolerance {
+			best, bestGap = t.TransactionID, gap
+		}
+	}
+	return best
 }
 
 func (s *SIPService) removeFundTransaction(ctx context.Context, sip *models.SIP, txnID string) error {

@@ -171,3 +171,89 @@ func installmentsOf(t *testing.T, svc *SIPService, ctx context.Context, id strin
 	}
 	return sip.Installments
 }
+
+func TestSIPInstallmentsLinkExistingFundPurchasesIntegration(t *testing.T) {
+	db, ctx := authTestDB(t)
+	const owner = "sip-link-owner"
+	ctx = repository.WithOwner(ctx, owner)
+	funds := repository.NewMutualFundRepo(db)
+	svc := NewSIPService(repository.NewSIPRepo(db), funds)
+	now := time.Date(2026, time.March, 20, 10, 0, 0, 0, istZone)
+	svc.now = func() time.Time { return now }
+	svc.SetNAVSource(fakeNAVs{"120503": {{Date: date(2026, time.March, 10), NAV: 108}}})
+
+	// The fund was imported from a CAS statement first.
+	fund := &models.MutualFund{UserID: owner, FundName: "Axis ELSS", SchemeCode: "120503", Transactions: []models.MFTransaction{
+		{TransactionID: "cas-jan", Date: date(2026, time.January, 10), Type: models.TransactionSIP, Amount: 4999.75, NAVAtPurchase: 104, Units: 48.074},
+		{TransactionID: "cas-feb", Date: date(2026, time.February, 10), Type: models.TransactionSIP, Amount: 4999.75, NAVAtPurchase: 106, Units: 47.167},
+	}}
+	recalculateFund(fund)
+	if err := funds.Create(ctx, fund); err != nil {
+		t.Fatal(err)
+	}
+	fundTxns := func() []models.MFTransaction {
+		mf, err := funds.GetByID(ctx, fund.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mf.Transactions
+	}
+	sip, err := svc.Create(ctx, owner, models.CreateSIPRequest{FundName: "Axis ELSS", FundID: fund.ID.Hex(), Amount: 5000, Frequency: "monthly", SIPDate: 10, StartDate: "2026-01-10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Importing the same statement's SIPs records installments that are already in the fund.
+	for _, d := range []string{"2026-01-10", "2026-02-10"} {
+		if sip, err = svc.RecordInstallment(ctx, sip.ID.Hex(), models.RecordSIPInstallmentRequest{Date: d, Amount: 4999.75, NAV: 104, Status: models.SIPInstallmentSuccess}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(fundTxns()); n != 2 {
+		t.Fatalf("fund has %d transactions after importing SIP installments, want 2 (no duplicates)", n)
+	}
+	jan, feb := installmentOn(t, sip, date(2026, time.January, 10)), installmentOn(t, sip, date(2026, time.February, 10))
+	if jan.TransactionID != "cas-jan" || !jan.ExistingTransaction || feb.TransactionID != "cas-feb" || !feb.ExistingTransaction {
+		t.Fatalf("installments not linked to the imported purchases: %+v / %+v", jan, feb)
+	}
+	if sip.CompletedInstallments != 2 || sip.TotalInvested != 9999.5 {
+		t.Fatalf("SIP totals = %d / %v", sip.CompletedInstallments, sip.TotalInvested)
+	}
+
+	// A second purchase on a day whose purchase is already linked is a real, separate purchase.
+	if sip, err = svc.RecordInstallment(ctx, sip.ID.Hex(), models.RecordSIPInstallmentRequest{Date: "2026-01-10", Amount: 4999.75, NAV: 104, Status: models.SIPInstallmentSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(fundTxns()); n != 3 {
+		t.Fatalf("fund has %d transactions, want 3", n)
+	}
+
+	// A pending installment confirmed after the month's statement was imported
+	// links to the allotment a day later, and undo leaves that purchase alone.
+	if res, _ := svc.SyncDue(ctx, owner); res.Created != 1 {
+		t.Fatalf("sync created %d, want 1 (March)", res.Created)
+	}
+	mf, _ := funds.GetByID(ctx, fund.ID)
+	mf.Transactions = append(mf.Transactions, models.MFTransaction{TransactionID: "cas-mar", Date: date(2026, time.March, 11), Type: models.TransactionSIP, Amount: 4999.75, NAVAtPurchase: 108, Units: 46.294})
+	recalculateFund(mf)
+	if err := funds.Update(ctx, mf); err != nil {
+		t.Fatal(err)
+	}
+	sip, _ = svc.GetByID(ctx, sip.ID.Hex())
+	mar := installmentOn(t, sip, date(2026, time.March, 10))
+	if sip, err = svc.ResolveInstallment(ctx, sip.ID.Hex(), mar.InstallmentID, models.ResolveSIPInstallmentRequest{Action: "confirm"}); err != nil {
+		t.Fatal(err)
+	}
+	if mar = installmentOn(t, sip, date(2026, time.March, 10)); mar.TransactionID != "cas-mar" || !mar.ExistingTransaction {
+		t.Fatalf("confirmed March installment = %+v, want linked to cas-mar", mar)
+	}
+	if n := len(fundTxns()); n != 4 {
+		t.Fatalf("fund has %d transactions after confirm, want 4", n)
+	}
+	if _, err = svc.ResolveInstallment(ctx, sip.ID.Hex(), mar.InstallmentID, models.ResolveSIPInstallmentRequest{Action: "revert"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(fundTxns()); n != 4 {
+		t.Fatalf("undo removed an imported purchase: %d transactions, want 4", n)
+	}
+}

@@ -39,4 +39,6 @@ export interface ParsedSIP {
   first_date: string;
   last_date: string;
   installments: { date: string; amount: number; nav: number; units: number }[];
+  /** An existing SIP for the same fund; the import adds missing installments to it. */
+  existing_sip_id?: string;
 }

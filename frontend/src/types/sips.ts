@@ -8,6 +8,8 @@ export interface SIPInstallment {
   /** Created from the SIP schedule rather than entered by hand. */
   auto?: boolean;
   transaction_id?: string;
+  /** Linked to a purchase that was already in the fund (e.g. from a CAS import) rather than added. */
+  existing_transaction?: boolean;
 }
 
 export interface SIP {

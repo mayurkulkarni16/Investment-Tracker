@@ -176,6 +176,8 @@ HOUSEHOLD FINANCE & PLANNING
   - Automatic pending installments at the SIP date's NAV (mfapi.in), up to 12 months back, skipping
     dates already recorded or already in the fund (e.g. CAS imports); confirm (as shown or edited),
     confirm all, skip, or undo; pending installments don't count until confirmed
+  - Installments already in the fund are linked, not added again (no double counting when the same
+    CAS is imported on both the Funds and SIPs tabs); re-importing SIPs fills in only missing installments
   - "Confirm SIP installments" notification
 
 4. ANALYTICS & INTELLIGENCE

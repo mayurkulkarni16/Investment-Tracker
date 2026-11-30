@@ -24,8 +24,11 @@ type SIPInstallment struct {
 	Status        string    `json:"status" bson:"status"` // success, failed, skipped, pending
 	// Auto marks installments created from the SIP schedule rather than entered by hand.
 	Auto bool `json:"auto,omitempty" bson:"auto,omitempty"`
-	// TransactionID is the linked fund transaction created when the installment succeeded.
+	// TransactionID is the fund transaction recording this installment once it succeeded.
 	TransactionID string `json:"transaction_id,omitempty" bson:"transaction_id,omitempty"`
+	// ExistingTransaction means TransactionID was already in the fund (e.g. from a
+	// CAS import) and was linked rather than created, so undo leaves it in place.
+	ExistingTransaction bool `json:"existing_transaction,omitempty" bson:"existing_transaction,omitempty"`
 }
 
 type SIP struct {

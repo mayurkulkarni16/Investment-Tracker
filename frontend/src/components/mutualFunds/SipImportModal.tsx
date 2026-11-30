@@ -26,7 +26,7 @@ export default function SipImportModal({
         <h2>Import SIPs from CAS</h2>
         {sipImportStep === 'upload' && (
           <div>
-            <p className="text-muted mb-4">Upload your CAS PDF to auto-detect SIP transactions and create SIP trackers with full installment history.</p>
+            <p className="text-muted mb-4">Upload your CAS PDF to auto-detect SIP transactions and create SIP trackers with full installment history. SIPs you already track get only their missing installments.</p>
             <div className="form-group"><label>CAS PDF File</label><input type="file" accept=".pdf" onChange={e => onFileChange(e.target.files?.[0] || null)} /></div>
             <div className="form-group"><label>PDF Password (usually your PAN)</label><input type="password" value={sipImportPassword} onChange={e => onPasswordChange(e.target.value)} placeholder="e.g. ABCDE1234F" /></div>
             {sipImportMessage && <div className={`${sipImportMessage.includes('Error') || sipImportMessage.includes('Incorrect') || sipImportMessage.includes('No SIP') ? 'text-danger' : 'text-success'} mb-3`}>{sipImportMessage}</div>}
@@ -45,7 +45,10 @@ export default function SipImportModal({
                 <tbody>
                   {parsedSIPs.map((s, i) => (
                     <tr key={i}>
-                      <td>{s.fund_name}<div className="text-muted text-xs">Folio: {s.folio}</div></td>
+                      <td>
+                        {s.fund_name}<div className="text-muted text-xs">Folio: {s.folio}</div>
+                        {s.existing_sip_id && <div className="mt-1"><span className="badge badge-neutral">Already tracked: adds missing installments</span></div>}
+                      </td>
                       <td className="num">{formatCurrency(s.amount)}</td>
                       <td>{s.sip_date}<sup>{ordinalSuffix(s.sip_date)}</sup></td>
                       <td>{s.count}</td>

@@ -69,7 +69,7 @@ export default function MutualFundsPage() {
   const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const casImport = useCasImport(load);
-  const sipImport = useSipImport(funds, load);
+  const sipImport = useSipImport(funds, sips, load);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();

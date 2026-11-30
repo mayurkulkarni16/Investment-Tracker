@@ -125,7 +125,11 @@ function InstallmentTable({ sip, isViewOnly, onConfirm, onEditConfirm, onSkip, o
       <tbody>
         {rows.map(inst => (
           <tr key={inst.installment_id}>
-            <td>{formatDate(inst.date)}{inst.auto && <span className="cell-sub">From SIP schedule</span>}</td>
+            <td>
+              {formatDate(inst.date)}
+              {inst.auto && <span className="cell-sub">From SIP schedule</span>}
+              {inst.existing_transaction && <span className="cell-sub">Matched a purchase already in the fund</span>}
+            </td>
             <td className="num">{formatCurrency(inst.amount)}</td>
             <td className="num">{inst.nav ? `₹${inst.nav.toFixed(4)}` : '-'}</td>
             <td className="num">{inst.units ? inst.units.toFixed(3) : '-'}</td>
