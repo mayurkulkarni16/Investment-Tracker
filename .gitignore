@@ -1,2 +1,23 @@
 .aider*
+
+# Dependencies
 node_modules/
+
+# Build output
+frontend/dist/
+backend/server
+backend/*.exe
+*.test
+*.out
+
+# Local configuration and secrets (.env.example is the template)
+.env
+.env.*
+!.env.example
+!frontend/.env.development
+
+# Logs and OS / editor files
+*.log
+.DS_Store
+Thumbs.db
+.idea/
