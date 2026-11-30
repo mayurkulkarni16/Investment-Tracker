@@ -1,4 +1,4 @@
-# Investment Tracker - Architecture & Schema Design
+# FinBoard (Investment Tracker) - Architecture & Schema Design
 
 ## Tech Stack
 
@@ -7,7 +7,7 @@
 | Frontend     | React 19 (Vite)   | SPA with 21 pages, Recharts visualizations                     |
 | Backend      | Go (Gin)          | REST API (103 routes), schedulers, NAV/price fetchers          |
 | Database     | MongoDB           | Document store — 15 collections                                |
-| Auth         | JWT + bcrypt      | Stateless auth with role-based access (user/admin)             |
+| Auth         | JWT + bcrypt      | Role-based access (user/admin); token versions revoke sessions |
 | NAV Source   | AMFI API          | Auto-fetch mutual fund NAVs                                    |
 | Stock Source | Yahoo Finance API | Live stock prices + benchmark indices (Nifty 50, Sensex)       |
 
@@ -52,7 +52,7 @@ All user data uses the effective user ID, including read-only admin view-as.
   Settings enable email/Telegram per user; server-side delivery uses `SMTP_HOST`,
   `SMTP_PORT` (587 by default), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`
   and `TELEGRAM_BOT_TOKEN`. Password resets share the SMTP configuration;
-  without it, reset links are logged instead of emailed.
+  without it, reset links are logged instead of emailed (development only).
 - JSON backup/restore includes the new financial collections and assignments;
   CSV exports include accounts, budgets, insurance, gold and property.
 - `POST /api/v1/auth/refresh` renews an authenticated client's JWT.
@@ -141,8 +141,9 @@ See [README.md](README.md#api-reference) for the complete 103-route API referenc
   "password_hash": "$2a$10...",
   "name": "John Doe",
   "role": "user",
-  "reset_token": "",
+  "reset_token": "<sha256 hex of the emailed token>",
   "reset_token_expiry": null,
+  "token_version": 0,
   "created_at": "2026-01-01T00:00:00Z",
   "updated_at": "2026-01-01T00:00:00Z"
 }
@@ -601,14 +602,15 @@ One document per member per financial year (unique on `user_id`, `profile_id`, `
 ```
 investment-tracker/
 ├── backend/
-│   ├── main.go                          # Entry point, 103 routes
+│   ├── main.go                          # Entry point: config checks, timeouts, graceful shutdown
 │   ├── go.mod
 │   ├── config/
-│   │   └── config.go                    # MongoDB URI, port, JWT secret
+│   │   └── config.go                    # Env config + production validation (JWT secret, admin password)
 │   ├── database/
 │   │   └── mongodb.go                   # Connection setup
 │   ├── middleware/
-│   │   └── auth.go                      # JWT verification, admin guard
+│   │   ├── auth.go                      # JWT verification (token version, DB role), admin guard, view-as, owner scope
+│   │   └── security.go                  # Per-IP rate limiting, body size limits, security headers
 │   ├── models/                          # 18 model files
 │   │   ├── user.go                      # User, auth request/response types
 │   │   ├── mutual_fund.go
@@ -745,11 +747,16 @@ investment-tracker/
 │       │   ├── ui.tsx                    # SortableTh, Tabs, FilterChips, PageSkeleton
 │       │   ├── AuthLayout.tsx            # Sign-in/sign-up layout with brand panel
 │       │   ├── dashboard/                # Dashboard sections (hero, health meters, charts, holdings, lists)
+│       │   ├── mutualFunds/              # Mutual Funds page sections (forms, CAS/SIP import, tables)
+│       │   ├── alternateInvestments/     # Alternate Investments page sections
+│       │   ├── homeLoans/                # Home Loans page sections
+│       │   ├── ledger/                   # Income & Expenses page sections (entries, SMS import)
+│       │   ├── taxCenter/                # Tax Center page sections
 │       │   └── ErrorBoundary.tsx
 │       ├── context/
 │       │   ├── AuthContext.ts            # Auth context + useAuth hook
 │       │   └── AuthProvider.tsx          # JWT token + user state
-│       ├── pages/                       # 21 pages
+│       ├── pages/                       # Route pages; App.tsx lazy-loads each app page as its own chunk
 │       │   ├── LoginPage.tsx
 │       │   ├── SignupPage.tsx
 │       │   ├── ForgotPasswordPage.tsx
@@ -774,11 +781,12 @@ investment-tracker/
 │       │   ├── MemberIncomePage.tsx     # Monthly payslips & income per member/FY
 │       │   └── SettingsPage.tsx
 │       ├── types/
-│       │   └── index.ts                 # TypeScript interfaces (mirrors Go models)
+│       │   ├── index.ts                 # Barrel re-exporting every domain file
+│       │   └── mutualFunds.ts, homeLoans.ts, tax.ts, …  # TypeScript interfaces per domain (mirror Go models)
 │       └── utils/
 │           ├── format.ts                # Currency & date formatting
-│           ├── casParser.ts             # CAS PDF parser
-│           └── pfParser.ts              # PF passbook PDF parser
+│           ├── casParser.ts             # CAS PDF parser (loaded on demand with pdfjs)
+│           └── pfParser.ts              # PF passbook PDF parser (loaded on demand with pdfjs + tesseract)
 │
 ├── package.json                         # Root scripts (start both servers)
 ├── FEATURES.txt                         # Complete feature inventory
@@ -794,19 +802,29 @@ investment-tracker/
 - **Utility classes** (same file, "Utilities" section) cover common one-off styling: `text-sm`, `fw-semibold`, `text-muted`, `flex items-center gap-2`, `mb-4`, `capitalize`, etc. Keep `style={{…}}` for values that are genuinely dynamic (widths from data, per-category colours).
 - **Charts** take colours from `components/chartUtils.ts` (`CHART_COLORS`, `SERIES`) because CSS variables don't resolve reliably inside SVG attributes; axes, grids and tooltips are themed globally, and `ChartTooltip` in `components/charts.tsx` gives a themed tooltip.
 - **Tables**: add `num` to `th`/`td` holding amounts or percentages (right-aligned, tabular digits); `table-stack` on `.table-container` turns rows into cards on phones (cells need `data-label`); row actions go through `RowActions` (one visible action + "⋯" menu, delete last).
-- **Pages**: show `<PageSkeleton />` while loading, `.empty-state` when there's no data, and `.card-grid` rows of `.stat-card`s (two-up on phones automatically). New pages also need an entry in `components/navigation.ts`.
+- **Pages**: show `<PageSkeleton />` while loading, `.empty-state` when there's no data, and `.card-grid` rows of `.stat-card`s (two-up on phones automatically). New pages also need an entry in `components/navigation.ts` and a `lazy()` import in `App.tsx`. Keep page files as orchestrators (state, data loading, handlers) and put sizeable sections — forms, modals, tables, import flows — in `components/<pageName>/`, with non-component helpers in `.ts` files there.
+- **Heavy libraries** (pdfjs, tesseract) are only loaded with dynamic `import()` at the point of use, so they stay out of page and entry chunks.
 
 ---
 
 ## Key Business Logic
 
 ### 1. Authentication & Authorization
-- Passwords hashed with bcrypt (cost 10)
-- JWT tokens with user ID and role claims
-- Middleware extracts user ID from token for all authenticated routes
+- Passwords hashed with bcrypt (cost 10); logins for unknown emails still run a bcrypt comparison so response time doesn't reveal which accounts exist
+- HS256 JWTs (7-day expiry, required) carry the user ID and a token version (`tv`). `AuthRequired` loads the user on every request: deleted users and tokens whose version doesn't match `users.token_version` are rejected, and the role is taken from the database, not the token. Changing or resetting a password increments the version, signing out every other session (change-password returns a fresh token for the current one). Tokens issued before versions existed count as version 0
 - Data isolation: `ScopeToEffectiveUser` middleware binds the effective user ID to the request context (`repository.WithOwner`); every user-owned repository query (`GetAll`, `GetByID`, `Update`, `Delete`, etc.) adds `user_id` to its filter, so a user can never read or modify another user's documents by ID. Background jobs (scheduler) use an unscoped context
 - Admin role can list users and impersonate via `X-View-As-User` header (read-only)
-- Forgot password generates a reset token (stored hashed) with expiry
+- Forgot password stores only the SHA-256 of a one-hour reset token; the token is single-use. Without working SMTP the reset link is logged in development only
+- Sign-up is controlled by `ALLOW_SIGNUP` (off by default in production); `GET /api/v1/auth/config` tells clients whether to offer it
+- Public auth routes are rate limited per client IP (login and reset: burst 10, then 1 per 6 s; sign-up and forgot-password: burst 5, then 1 per minute) and return 429 with `Retry-After`. The client IP is the right-most `X-Forwarded-For` address not in `TRUSTED_PROXIES` (default: private and loopback ranges), or the `CLIENT_IP_HEADER` value when set
+- Production (`GIN_MODE=release`) refuses to start with a default or shorter-than-32-character `JWT_SECRET`, and won't seed the admin account with the default or a shorter-than-12-character password
+
+### 1b. Request Handling
+- Request bodies are capped at 1 MB; backup restore (32 MB), CAS and PF imports (16 MB), broker CSV import (6 MB) and document uploads (11 MB) have larger limits. Oversized requests get 413
+- Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`
+- `GET /healthz` pings MongoDB (200 or 503) for platform health checks
+- The server uses read/write/idle timeouts and shuts down gracefully on SIGINT/SIGTERM (draining requests, stopping the scheduler, disconnecting MongoDB)
+- Index creation failures at startup are logged rather than silently ignored
 
 ### 2. Corporate Bond Schedule Generator
 When a bond is added, the backend auto-generates:

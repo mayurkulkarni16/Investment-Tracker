@@ -40,11 +40,11 @@ HOUSEHOLD FINANCE & PLANNING
 
 1. AUTHENTICATION & USER MANAGEMENT
 ------------------------------------
-- Signup (email/password with bcrypt hashing)
-- Login (JWT-based authentication)
-- Forgot Password (reset token generation)
-- Reset Password (token-based)
-- Change Password (authenticated)
+- Signup (email/password with bcrypt hashing; disabled in production unless ALLOW_SIGNUP=true)
+- Login (JWT-based authentication; rate limited per IP)
+- Forgot Password (one-hour reset token, stored hashed)
+- Reset Password (token-based, single use; signs out all sessions)
+- Change Password (authenticated; signs out other sessions)
 - Profile / Account management
 - Admin seed account (auto-created on startup)
 - Admin: List all users

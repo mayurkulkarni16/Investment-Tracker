@@ -1,5 +1,7 @@
 # FinBoard
 
+[![CI](https://github.com/mayurkulkarni16/Investment-Tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/mayurkulkarni16/Investment-Tracker/actions/workflows/ci.yml)
+
 FinBoard (this repository: Investment Tracker) is a comprehensive personal finance platform to track investments, loans, and net worth in one place. Supports 10 investment/liability types with live market data, Monte Carlo projections, tax planning, portfolio insights, and financial goal tracking.
 
 ---
@@ -62,7 +64,7 @@ FinBoard (this repository: Investment Tracker) is a comprehensive personal finan
 - **Financial Goals** — Set targets with amount/date (optionally inflation-adjusted), link investments (alternate investments and bonds count the payouts due before the target date, reinvested at the goal's return, plus any buyback/principal repaid by then, otherwise their remaining book/face value — so principal that is never returned isn't counted) with allocation % (max 100% per investment across goals), and see on-track status, projected completion date, shortfall and extra monthly investment needed based on your actual SIP/PF/NPS contributions.
 
 ### Platform Features
-- **Authentication** — Email/password signup, JWT login, forgot/reset password, change password, admin role with user management and view-as capability.
+- **Authentication** — Email/password signup (can be turned off with `ALLOW_SIGNUP`), JWT login, forgot/reset password, change password (signs out other devices), rate-limited public auth endpoints, admin role with user management and view-as capability.
 - **Notifications** — Auto-generated alerts for upcoming events (EMIs, FD maturity, bond payouts, SIP dates, credit card due dates, goal deadlines) within 7 days. Mark read individually or all at once.
 - **Data Export** — CSV export per module or all investments.
 - **Backup & Restore** — JSON backup of investments, ledger, accounts, budgets, insurance, gold, property, profile assignments, member income records and reminder settings. Document files are excluded. Restore replaces only the current user's data; records are always re-assigned to the restoring user.
@@ -146,7 +148,14 @@ The backend reads configuration from environment variables with sensible default
 | `MONGO_URI`   | `mongodb://localhost:27017` | MongoDB connection string |
 | `DB_NAME`     | `investment_tracker`        | MongoDB database name    |
 | `SERVER_PORT` | `8080`                      | Backend server port      |
-| `JWT_SECRET`  | development default         | JWT signing secret; override in production |
+| `GIN_MODE`    | unset (development)         | Set to `release` in production; enables the production checks below |
+| `JWT_SECRET`  | development default         | JWT signing secret. **Required in production**: a random value of at least 32 characters (e.g. `openssl rand -hex 32`) or the server won't start |
+| `ADMIN_EMAIL` | `admin@investtrack.com`     | Admin account created on first start |
+| `ADMIN_PASSWORD` | `admin123` (development only) | Admin password; in production the admin is only created with a non-default password of 12+ characters |
+| `ALLOW_SIGNUP` | `false` in production, `true` otherwise | Whether anyone can create an account |
+| `FRONTEND_URL` | `http://localhost:5173`    | Allowed CORS origin and base URL for reset links |
+| `TRUSTED_PROXIES` | private and loopback ranges | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-For` is trusted for the client IP (rate limiting); `none` trusts no proxies |
+| `CLIENT_IP_HEADER` | unset | Header your CDN sets to the client IP (e.g. `CF-Connecting-IP`); overrides `X-Forwarded-For` |
 
 Optional outbound messaging configuration:
 
@@ -159,9 +168,33 @@ Optional outbound messaging configuration:
 | `SMTP_FROM` | unset | Sender email address |
 | `TELEGRAM_BOT_TOKEN` | unset | Telegram bot token; each user sets their chat ID in Settings |
 
-Without SMTP, password-reset links are logged by the server rather than emailed.
+In development, password-reset links are logged by the server when SMTP isn't configured; in production they are never logged, so configure SMTP to let users reset passwords.
 Keep credentials in deployment environment variables, not source control.
 The authenticated `POST /api/v1/auth/refresh` endpoint renews the current JWT for companion clients.
+
+### Deploying
+
+- Set `GIN_MODE=release` (the Dockerfile and `render.yaml` already do), a strong `JWT_SECRET` and, for a new database, `ADMIN_PASSWORD`. Upgrading an existing deployment whose `JWT_SECRET` is shorter than 32 characters will fail to start until it is replaced; replacing it signs everyone out.
+- If an existing admin account still uses `admin123`, the server logs a warning at startup — change it from Settings.
+- Sign-up is closed in production unless `ALLOW_SIGNUP=true`.
+- Render and Railway use `GET /healthz` as their health check.
+- With `docker compose`, put `JWT_SECRET` and `ADMIN_PASSWORD` in a `.env` file (see `.env.example`); MongoDB is only published on `127.0.0.1`.
+- If rate-limit logs show every request coming from the same address, your platform's proxy isn't in a private range: set `TRUSTED_PROXIES` to its addresses or `CLIENT_IP_HEADER` to the header your CDN uses.
+
+### Testing
+
+```bash
+# Backend (MongoDB integration tests run when the *_TEST_MONGO_URI variables are set)
+cd backend
+AUTH_TEST_MONGO_URI=mongodb://localhost:27017 LEDGER_TEST_MONGO_URI=mongodb://localhost:27017 \
+ALT_PAYOUT_TEST_MONGO_URI=mongodb://localhost:27017 go test ./...
+
+# Frontend
+cd frontend
+npm run lint && npm test && npm run build
+```
+
+Integration tests create and drop their own randomly named databases. GitHub Actions runs all of the above on every push to `main` and on pull requests.
 
 Household-finance API groups (all under `/api/v1`): `/accounts`, `/ledger/summary`,
 `/budgets`, `/insurance`, `/gold`, `/properties`, `/family`, `/fire`, `/documents`,
@@ -175,22 +208,24 @@ same household totals. CSV export also includes accounts, budgets, insurance, go
 
 ```
 investment-tracker/
+├── .github/workflows/ci.yml   # CI: gofmt, go vet, go test (with MongoDB), lint, tests, build
 ├── backend/                   # Go REST API
-│   ├── main.go                # Entry point, router setup, 103 routes
-│   ├── config/                # Environment config
+│   ├── main.go                # Entry point: config checks, server timeouts, graceful shutdown
+│   ├── config/                # Environment config and production validation
 │   ├── database/              # MongoDB connection
-│   ├── middleware/             # JWT auth middleware
-│   ├── models/                # Data models + request/response types (18 files)
-│   ├── repository/            # MongoDB CRUD layer (15 repos)
-│   ├── services/              # Business logic, schedulers, fetchers (24 services)
-│   └── handlers/              # HTTP handlers (22 handlers)
+│   ├── middleware/            # JWT auth, rate limiting, body limits, security headers
+│   ├── models/                # Data models + request/response types
+│   ├── repository/            # MongoDB CRUD layer
+│   ├── routes/                # Route registration and per-route limits
+│   ├── services/              # Business logic, schedulers, fetchers
+│   └── handlers/              # HTTP handlers (incl. /healthz)
 ├── frontend/                  # React SPA
 │   └── src/
 │       ├── api/               # Axios API clients per resource
-│       ├── components/        # Shared UI components (Sidebar, TopBar, CommandPalette, …)
+│       ├── components/        # Shared UI components; page sections in per-page folders
 │       ├── context/           # Auth context
-│       ├── pages/             # 21 pages (4 auth + 17 app pages)
-│       ├── types/             # TypeScript interfaces mirroring Go models
+│       ├── pages/             # Route pages, each lazily loaded as its own chunk
+│       ├── types/             # TypeScript interfaces mirroring Go models, one file per domain
 │       └── utils/             # CAS parser, PF parser, formatting helpers
 └── package.json               # Root scripts (start both servers)
 ```
@@ -202,20 +237,25 @@ investment-tracker/
 All endpoints are prefixed with `/api/v1`. Authenticated routes require `Authorization: Bearer <token>` header.
 
 ### Auth (Public)
+Rate limited per client IP; over the limit returns `429` with `Retry-After`.
+
 | Method | Endpoint                    | Description                  |
 |--------|-----------------------------|------------------------------|
-| POST   | `/auth/signup`              | Register new user            |
+| GET    | `/auth/config`              | `{ "signupEnabled": bool }`  |
+| POST   | `/auth/signup`              | Register new user (403 when sign-up is disabled) |
 | POST   | `/auth/login`               | Login, returns JWT           |
 | POST   | `/auth/forgot-password`     | Send password reset token    |
-| POST   | `/auth/reset-password`      | Reset password with token    |
+| POST   | `/auth/reset-password`      | Reset password with token; signs out all sessions |
 
 ### Auth (Authenticated)
 | Method | Endpoint                    | Description                  |
 |--------|-----------------------------|------------------------------|
 | GET    | `/auth/me`                  | Get current user profile     |
 | PUT    | `/auth/me`                  | Update profile               |
-| PUT    | `/auth/change-password`     | Change password              |
+| PUT    | `/auth/change-password`     | Change password; signs out other sessions and returns a new `token` |
 | GET    | `/auth/users`               | List all users (admin only)  |
+
+`GET /healthz` (outside `/api/v1`, no auth) returns `200 {"status":"ok"}` when MongoDB is reachable, otherwise `503`.
 
 ### Dashboard
 | Method | Endpoint                    | Description                           |
