@@ -12,6 +12,7 @@ export default function MemberRegimeCard({ m }: { m: MemberTaxReport }) {
   const c = m.comparison;
   const max = Math.max(c.old.total_tax, c.new.total_tax, 1);
   const h = c.headroom;
+  const settled = Math.abs(m.balance_payable) < 1;
   const bar = (label: string, value: number, best: boolean) => (
     <div className="mb-2">
       <div className="flex justify-between text-sm">
@@ -53,8 +54,10 @@ export default function MemberRegimeCard({ m }: { m: MemberTaxReport }) {
       <div className="flex gap-4 text-sm mt-2 flex-wrap">
         <span>Marginal rate: {(c[m.chosen_regime].marginal_rate || 0).toFixed(1)}%</span>
         <span>Tax paid: {formatCurrency(m.tax_paid)}</span>
-        <span className={m.balance_payable > 0 ? 'text-danger' : 'text-success'}>
-          {m.balance_payable >= 0 ? 'Payable' : 'Refund'}: {formatCurrency(Math.abs(m.balance_payable))}
+        <span className={settled ? 'text-muted' : m.balance_payable > 0 ? 'text-danger' : 'text-success'}>
+          {settled
+            ? 'Nothing payable'
+            : <>{m.balance_payable > 0 ? 'Payable' : 'Refund'}: {formatCurrency(Math.abs(m.balance_payable))}</>}
         </span>
       </div>
       {(h.sec_80c > 0 || h.sec_80ccd1b > 0 || h.sec_80d_self > 0) && (c.recommended === 'old' || c.break_even_deductions > 0) && (

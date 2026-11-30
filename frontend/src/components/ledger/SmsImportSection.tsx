@@ -41,7 +41,7 @@ export default function SmsImportSection({
         <div className="form-group"><label htmlFor="sms-sender">Sender (e.g. VM-HDFCBK)</label><input id="sms-sender" value={sender} onChange={e => setSender(e.target.value)} /></div>
         <div className="form-group"><label htmlFor="sms-date">SMS received date/time</label><input id="sms-date" type="datetime-local" value={receivedAt} onChange={e => setReceivedAt(e.target.value)} /></div>
         <div className="form-group"><label htmlFor="sms-body">Message (not stored)</label><textarea id="sms-body" maxLength={5000} rows={4} value={body} onChange={e => setBody(e.target.value)} /></div>
-        <div className="ledger-actions"><button className="btn btn-outline" disabled={busy || !ready} onClick={previewSms}>Preview in transaction form</button><button className="btn btn-outline" onClick={() => setBody('')}>Clear message</button></div>
+        <div className="ledger-actions"><button className="btn btn-outline" disabled={busy || !ready} onClick={previewSms}>Preview in transaction form</button><button className="btn btn-outline" disabled={busy} onClick={() => setBody('')}>Clear message</button></div>
       </details>
     </section>
   );

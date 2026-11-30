@@ -5,7 +5,8 @@ import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Plus } from 'lucide-react';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
+import { apiErrorMessage } from '../utils/errors';
 import HomeLoanSummaryCards from '../components/homeLoans/HomeLoanSummaryCards';
 import HomeLoanCard from '../components/homeLoans/HomeLoanCard';
 import { AddHomeLoanModal, EditHomeLoanModal } from '../components/homeLoans/LoanFormModals';
@@ -16,6 +17,7 @@ export default function HomeLoansPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [loans, setLoans] = useState<HomeLoan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<HomeLoan | null>(null);
   const [showEMI, setShowEMI] = useState<string | null>(null);
@@ -39,7 +41,18 @@ export default function HomeLoansPage() {
   const [disbForm, setDisbForm] = useState<AddDisbursementRequest>(emptyDisbForm());
 
   const load = () => {
-    getHomeLoans().then(r => setLoans(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getHomeLoans()
+      .then(r => { setLoans(r.data || []); setLoadError(''); })
+      .catch(err => setLoadError(apiErrorMessage(err, 'Failed to load home loans')))
+      .finally(() => setLoading(false));
+  };
+
+  const retryLoad = () => { setLoadError(''); setLoading(true); load(); };
+
+  const refreshAmortization = (id: string) => {
+    if (showAmort !== id) return;
+    // Best-effort: keep the current schedule if the refresh fails.
+    getAmortization(id).then(r => setAmortization(r.data)).catch(() => {});
   };
 
   useEffect(() => { load(); }, [viewAsUserId]);
@@ -76,21 +89,21 @@ export default function HomeLoansPage() {
   const handleRecordEMI = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showEMI) return;
-    try { await recordEMI(showEMI, emiForm); setShowEMI(null); setEmiForm(emptyEmiForm()); toast('EMI recorded'); load(); }
+    try { await recordEMI(showEMI, emiForm); setShowEMI(null); setEmiForm(emptyEmiForm()); toast('EMI recorded'); load(); refreshAmortization(showEMI); }
     catch { toast('Failed to record EMI', 'error'); }
   };
 
   const handlePrepay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showPrepay) return;
-    try { await addPrepayment(showPrepay, prepayForm); setShowPrepay(null); setPrepayForm(emptyPrepayForm()); toast('Prepayment added'); load(); }
+    try { await addPrepayment(showPrepay, prepayForm); setShowPrepay(null); setPrepayForm(emptyPrepayForm()); toast('Prepayment added'); load(); refreshAmortization(showPrepay); }
     catch { toast('Failed to add prepayment', 'error'); }
   };
 
   const handleRateChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showRate) return;
-    try { await changeRate(showRate, rateForm); setShowRate(null); setRateForm(emptyRateForm()); toast('Rate updated'); load(); }
+    try { await changeRate(showRate, rateForm); setShowRate(null); setRateForm(emptyRateForm()); toast('Rate updated'); load(); refreshAmortization(showRate); }
     catch { toast('Failed to update rate', 'error'); }
   };
 
@@ -103,19 +116,19 @@ export default function HomeLoansPage() {
   const handleAddDisbursement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showDisb) return;
-    try { await addDisbursement(showDisb, disbForm); setShowDisb(null); setDisbForm(emptyDisbForm()); toast('Disbursement added'); load(); }
+    try { await addDisbursement(showDisb, disbForm); setShowDisb(null); setDisbForm(emptyDisbForm()); toast('Disbursement added'); load(); refreshAmortization(showDisb); }
     catch { toast('Failed to add disbursement', 'error'); }
   };
 
   const handleMarkComplete = async () => {
     if (!showMarkComplete) return;
-    try { await markConstructionComplete(showMarkComplete); setShowMarkComplete(null); toast('Marked construction complete'); load(); }
+    try { await markConstructionComplete(showMarkComplete); setShowMarkComplete(null); toast('Marked construction complete'); load(); refreshAmortization(showMarkComplete); }
     catch { toast('Failed to mark complete', 'error'); }
   };
 
   const handleRecalculate = async (id: string) => {
     if (!await confirm({ message: 'Recalculate all EMIs and pre-EMIs using the correct interest rate at each point in time? This replays all transactions chronologically.', danger: false, confirmLabel: 'Confirm' })) return;
-    try { await recalculateLoan(id); toast('Loan recalculated'); load(); }
+    try { await recalculateLoan(id); toast('Loan recalculated'); load(); refreshAmortization(id); }
     catch { toast('Failed to recalculate', 'error'); }
   };
 
@@ -129,9 +142,11 @@ export default function HomeLoansPage() {
       </div>
 
       {/* Summary cards */}
-      <HomeLoanSummaryCards loans={loans} />
+      {!loadError && <HomeLoanSummaryCards loans={loans} />}
 
-      {loans.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retryLoad} />
+      ) : loans.length === 0 ? (
         <div className="empty-state">
           <h3>No home loans yet</h3>
           <p>Add your first home loan to start tracking.</p>

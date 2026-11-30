@@ -1,6 +1,13 @@
 import type { CreateHomeLoanRequest, LoanRateType, UpdateHomeLoanRequest } from '../../types';
 import type { FormModalProps } from './homeLoanUtils';
 
+const LOAN_PURPOSES: [string, string][] = [
+  ['purchase', 'Purchase'],
+  ['construction', 'Construction'],
+  ['renovation', 'Renovation'],
+  ['balance_transfer', 'Balance Transfer'],
+];
+
 export function AddHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModalProps<CreateHomeLoanRequest>) {
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -33,10 +40,7 @@ export function AddHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModal
             <div className="form-group"><label>Property Address</label><input value={form.property_address || ''} onChange={e => setForm({ ...form, property_address: e.target.value })} /></div>
             <div className="form-group"><label>Loan Purpose</label>
               <select value={form.loan_purpose || 'purchase'} onChange={e => setForm({ ...form, loan_purpose: e.target.value })}>
-                <option value="purchase">Purchase</option>
-                <option value="construction">Construction</option>
-                <option value="renovation">Renovation</option>
-                <option value="balance_transfer">Balance Transfer</option>
+                {LOAN_PURPOSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
           </div>
@@ -65,6 +69,14 @@ export function EditHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModa
           <div className="form-group"><label>Bank / Lender</label><input value={form.bank_name || ''} onChange={e => setForm({ ...form, bank_name: e.target.value })} /></div>
           <div className="form-group"><label>Loan Account Number</label><input value={form.loan_account_number || ''} onChange={e => setForm({ ...form, loan_account_number: e.target.value })} /></div>
           <div className="form-group"><label>Property Address</label><input value={form.property_address || ''} onChange={e => setForm({ ...form, property_address: e.target.value })} /></div>
+          <div className="form-group"><label>Loan Purpose</label>
+            <select value={form.loan_purpose || ''} onChange={e => setForm({ ...form, loan_purpose: e.target.value })}>
+              {/* Older loans may have no purpose or a free-text one; show what is actually stored. */}
+              {!form.loan_purpose && <option value="" disabled>Select purpose</option>}
+              {form.loan_purpose && !LOAN_PURPOSES.some(([value]) => value === form.loan_purpose) && <option value={form.loan_purpose}>{form.loan_purpose}</option>}
+              {LOAN_PURPOSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
           <div className="form-group"><label>Co-Borrower</label><input value={form.co_borrower || ''} onChange={e => setForm({ ...form, co_borrower: e.target.value })} /></div>
           <div className="form-group"><label>Notes</label><textarea value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value })} rows={2} /></div>
           <div className="modal-actions">

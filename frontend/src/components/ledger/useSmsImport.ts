@@ -72,7 +72,7 @@ export function useSmsImport({
       const result = suggest({ ...parsed.draft, source_key: await smsFingerprint(message) });
       setForm(result.draft); setEditID(''); setAcknowledged('');
       setAmount((parsed.draft.amount_paise / 100).toFixed(2));
-      setNotice(`${parsed.warning || ''} ${result.message}`);
+      setNotice([parsed.warning, result.message].filter(Boolean).join(' '));
     } catch (err) { setError(errorText(err)); }
   };
 

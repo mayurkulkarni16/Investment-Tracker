@@ -49,7 +49,7 @@ export default function LoanHistory({ loan: l }: { loan: HomeLoan }) {
             <thead><tr><th>Date</th><th>Old Rate</th><th>New Rate</th><th className="num">New EMI</th></tr></thead>
             <tbody>
               {l.rate_change_history.map((r, i) => (
-                <tr key={i}>
+                <tr key={`${r.effective_date}-${r.new_rate}-${i}`}>
                   <td>{formatDate(r.effective_date)}</td>
                   <td>{r.old_rate}%</td>
                   <td>{r.new_rate}%</td>

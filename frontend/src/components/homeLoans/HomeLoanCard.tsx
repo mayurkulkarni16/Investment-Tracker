@@ -39,7 +39,7 @@ export default function HomeLoanCard({
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.status === 'active' ? 'var(--success-soft)' : l.status === 'closed' ? 'var(--primary-soft)' : 'var(--warning-soft)', color: l.status === 'active' ? 'var(--success-text)' : l.status === 'closed' ? 'var(--primary-text)' : 'var(--warning-text)' }}>{l.status.toUpperCase()}</span>
-          <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.rate_type === 'floating' ? 'var(--pink-soft)' : 'var(--indigo-soft)', color: l.rate_type === 'floating' ? 'var(--danger-text)' : '#283593' }}>{l.rate_type.toUpperCase()}</span>
+          <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.rate_type === 'floating' ? 'var(--pink-soft)' : 'var(--indigo-soft)', color: l.rate_type === 'floating' ? 'var(--danger-text)' : 'var(--primary-text)' }}>{l.rate_type.toUpperCase()}</span>
           {l.is_under_construction && (
             <span className="text-xs fw-semibold text-warning" style={{ padding: '3px 10px', borderRadius: 12, background: 'var(--warning-soft)' }}>CONSTRUCTION</span>
           )}
@@ -48,7 +48,7 @@ export default function HomeLoanCard({
 
       <div className="grid gap-3 mb-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
         <div><div className="text-muted text-sm">Sanctioned</div><strong>{formatCurrency(l.sanctioned_amount)}</strong></div>
-        <div><div className="text-muted text-sm">Disbursed</div><strong>{formatCurrency(l.disbursed_amount)}</strong>{l.is_under_construction && <span className="text-xs text-muted"> ({Math.round(l.disbursed_amount / l.sanctioned_amount * 100)}%)</span>}</div>
+        <div><div className="text-muted text-sm">Disbursed</div><strong>{formatCurrency(l.disbursed_amount)}</strong>{l.is_under_construction && l.sanctioned_amount > 0 && <span className="text-xs text-muted"> ({Math.round(l.disbursed_amount / l.sanctioned_amount * 100)}%)</span>}</div>
         <div><div className="text-muted text-sm">Outstanding</div><strong>{formatCurrency(l.outstanding_principal)}</strong></div>
         <div><div className="text-muted text-sm">Interest Rate</div><strong>{l.interest_rate}%</strong></div>
         <div><div className="text-muted text-sm">EMI</div><strong>{formatCurrency(l.emi_amount)}</strong></div>

@@ -8,7 +8,8 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Line } from 'recharts';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
+import { apiErrorMessage } from '../utils/errors';
 
 const PURPOSES: Record<string, string> = {
   personal: 'Personal', education: 'Education', vehicle: 'Vehicle',
@@ -19,6 +20,7 @@ export default function PersonalLoansPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [loans, setLoans] = useState<PersonalLoan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<PersonalLoan | null>(null);
   const [showEMI, setShowEMI] = useState<string | null>(null);
@@ -35,7 +37,7 @@ export default function PersonalLoansPage() {
   const [form, setForm] = useState<CreatePersonalLoanRequest>({
     lender_name: '', principal_amount: 0, disbursed_amount: 0,
     interest_rate: 0, rate_type: 'fixed', tenure_months: 36,
-    emi_start_date: '', disbursement_date: '',
+    emi_start_date: '', disbursement_date: '', loan_purpose: 'personal',
   });
   const [editForm, setEditForm] = useState<UpdatePersonalLoanRequest>({});
   const [emiForm, setEmiForm] = useState<AddEMIPaymentRequest>({ month: '', paid_date: '' });
@@ -43,7 +45,18 @@ export default function PersonalLoansPage() {
   const [rateForm, setRateForm] = useState<ChangeRateRequest>({ effective_date: '', new_rate: 0 });
 
   const load = () => {
-    getPersonalLoans().then(r => setLoans(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getPersonalLoans()
+      .then(r => { setLoans(r.data || []); setLoadError(''); })
+      .catch(err => setLoadError(apiErrorMessage(err, 'Failed to load personal loans')))
+      .finally(() => setLoading(false));
+  };
+
+  const retryLoad = () => { setLoadError(''); setLoading(true); load(); };
+
+  const refreshAmortization = (id: string) => {
+    if (showAmort !== id) return;
+    // Best-effort: keep the current schedule if the refresh fails.
+    getPersonalLoanAmortization(id).then(r => setAmortization(r.data)).catch(() => {});
   };
   useEffect(() => { load(); }, [viewAsUserId]);
 
@@ -52,7 +65,7 @@ export default function PersonalLoansPage() {
     try {
       await createPersonalLoan(form);
       setShowAdd(false);
-      setForm({ lender_name: '', principal_amount: 0, disbursed_amount: 0, interest_rate: 0, rate_type: 'fixed', tenure_months: 36, emi_start_date: '', disbursement_date: '' });
+      setForm({ lender_name: '', principal_amount: 0, disbursed_amount: 0, interest_rate: 0, rate_type: 'fixed', tenure_months: 36, emi_start_date: '', disbursement_date: '', loan_purpose: 'personal' });
       toast('Personal loan added');
       load();
     } catch { toast('Failed to add loan', 'error'); }
@@ -79,21 +92,21 @@ export default function PersonalLoansPage() {
   const handleRecordEMI = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showEMI) return;
-    try { await recordPersonalLoanEMI(showEMI, emiForm); setShowEMI(null); setEmiForm({ month: '', paid_date: '' }); toast('EMI recorded'); load(); }
+    try { await recordPersonalLoanEMI(showEMI, emiForm); setShowEMI(null); setEmiForm({ month: '', paid_date: '' }); toast('EMI recorded'); load(); refreshAmortization(showEMI); }
     catch { toast('Failed to record EMI', 'error'); }
   };
 
   const handlePrepay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showPrepay) return;
-    try { await addPersonalLoanPrepayment(showPrepay, prepayForm); setShowPrepay(null); setPrepayForm({ date: '', amount: 0, type: 'part_payment' }); toast('Prepayment added'); load(); }
+    try { await addPersonalLoanPrepayment(showPrepay, prepayForm); setShowPrepay(null); setPrepayForm({ date: '', amount: 0, type: 'part_payment' }); toast('Prepayment added'); load(); refreshAmortization(showPrepay); }
     catch { toast('Failed to add prepayment', 'error'); }
   };
 
   const handleRateChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showRate) return;
-    try { await changePersonalLoanRate(showRate, rateForm); setShowRate(null); setRateForm({ effective_date: '', new_rate: 0 }); toast('Rate updated'); load(); }
+    try { await changePersonalLoanRate(showRate, rateForm); setShowRate(null); setRateForm({ effective_date: '', new_rate: 0 }); toast('Rate updated'); load(); refreshAmortization(showRate); }
     catch { toast('Failed to update rate', 'error'); }
   };
 
@@ -118,14 +131,18 @@ export default function PersonalLoansPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add Loan</button>}
       </div>
 
-      <div className="card-grid mb-5">
-        <div className="stat-card"><div className="label">Outstanding Principal</div><div className="value">{formatCurrency(totalOutstanding)}</div></div>
-        <div className="stat-card"><div className="label">Monthly EMI</div><div className="value">{formatCurrency(totalEMI)}</div></div>
-        <div className="stat-card"><div className="label">Total Interest Paid</div><div className="value negative">{formatCurrency(totalInterestPaid)}</div></div>
-        <div className="stat-card"><div className="label">Total Prepayments</div><div className="value positive">{formatCurrency(totalPrepayments)}</div></div>
-      </div>
+      {!loadError && (
+        <div className="card-grid mb-5">
+          <div className="stat-card"><div className="label">Outstanding Principal</div><div className="value">{formatCurrency(totalOutstanding)}</div></div>
+          <div className="stat-card"><div className="label">Monthly EMI</div><div className="value">{formatCurrency(totalEMI)}</div></div>
+          <div className="stat-card"><div className="label">Total Interest Paid</div><div className="value negative">{formatCurrency(totalInterestPaid)}</div></div>
+          <div className="stat-card"><div className="label">Total Prepayments</div><div className="value positive">{formatCurrency(totalPrepayments)}</div></div>
+        </div>
+      )}
 
-      {loans.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retryLoad} />
+      ) : loans.length === 0 ? (
         <div className="empty-state">
           <h3>No personal loans yet</h3>
           <p>Add your first personal loan to start tracking.</p>
@@ -145,7 +162,7 @@ export default function PersonalLoansPage() {
           </div>
           {loans.filter(l => {
             const matchSearch = !search || l.lender_name.toLowerCase().includes(search.toLowerCase()) || (l.loan_purpose || '').toLowerCase().includes(search.toLowerCase());
-            const matchStatus = statusFilter === 'all' || l.status === statusFilter;
+            const matchStatus = statusFilter === 'all' || l.status === statusFilter || (statusFilter === 'closed' && l.status === 'foreclosed');
             return matchSearch && matchStatus;
           }).map(l => (
             <div key={l.id} className="card p-5">
@@ -158,7 +175,7 @@ export default function PersonalLoansPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.status === 'active' ? 'var(--success-soft)' : l.status === 'closed' ? 'var(--primary-soft)' : 'var(--warning-soft)', color: l.status === 'active' ? 'var(--success-text)' : l.status === 'closed' ? 'var(--primary-text)' : 'var(--warning-text)' }}>{l.status.toUpperCase()}</span>
-                  <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.rate_type === 'floating' ? 'var(--pink-soft)' : 'var(--indigo-soft)', color: l.rate_type === 'floating' ? 'var(--danger-text)' : '#283593' }}>{l.rate_type.toUpperCase()}</span>
+                  <span className="text-xs fw-semibold" style={{ padding: '3px 10px', borderRadius: 12, background: l.rate_type === 'floating' ? 'var(--pink-soft)' : 'var(--indigo-soft)', color: l.rate_type === 'floating' ? 'var(--danger-text)' : 'var(--primary-text)' }}>{l.rate_type.toUpperCase()}</span>
                 </div>
               </div>
 
@@ -236,7 +253,7 @@ export default function PersonalLoansPage() {
                       <table className="text-sm mt-2">
                         <thead><tr><th>Date</th><th>Old Rate</th><th>New Rate</th><th className="num">New EMI</th></tr></thead>
                         <tbody>{l.rate_change_history.map((r, i) => (
-                          <tr key={i}><td>{formatDate(r.effective_date)}</td><td>{r.old_rate}%</td><td>{r.new_rate}%</td><td className="num">{formatCurrency(r.new_emi)}</td></tr>
+                          <tr key={`${r.effective_date}-${r.new_rate}-${i}`}><td>{formatDate(r.effective_date)}</td><td>{r.old_rate}%</td><td>{r.new_rate}%</td><td className="num">{formatCurrency(r.new_emi)}</td></tr>
                         ))}</tbody>
                       </table>
                     </div>

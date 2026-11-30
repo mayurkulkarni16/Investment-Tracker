@@ -3,10 +3,11 @@ import type { TaxSummary } from '../../types';
 import { formatCurrency } from '../../utils/format';
 
 export default function DeductionsTab({ summary, memberId, members }: { summary: TaxSummary; memberId: string; members: MemberTaxReport[] }) {
+  const memberName = memberId ? members.find(m => m.profile_id === memberId)?.name : undefined;
   return (
     <div>
       <div className="stat-card mb-4" style={{ background: 'var(--primary-soft)' }}>
-        <div className="label">Total Deductions (FY {summary.fy || 'Current'}){memberId ? ` · ${members.find(m => m.profile_id === memberId)?.name}` : ''}</div>
+        <div className="label">Total Deductions (FY {summary.fy || 'Current'}){memberName ? ` · ${memberName}` : ''}</div>
         <div className="value" style={{ color: '#4f46e5' }}>{formatCurrency(summary.total_deductions)}</div>
         <div className="text-muted text-sm">From tracked investments; old regime only except employer NPS.</div>
       </div>

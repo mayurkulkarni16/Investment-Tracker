@@ -8,8 +8,9 @@ import { toInputDate } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
+import { apiErrorMessage } from '../utils/errors';
 import { Plus } from 'lucide-react';
-import { PageSkeleton } from '../components/ui';
+import { PageSkeleton, LoadError } from '../components/ui';
 import { ASSET_TYPES, ASSET_TYPE_KEYS, unitsLabel } from '../components/alternateInvestments/assetTypes';
 import { payoutCurrency, todayInput, type ReceiptDraft } from '../components/alternateInvestments/payouts';
 import { useInvestmentForm } from '../components/alternateInvestments/useInvestmentForm';
@@ -24,14 +25,20 @@ export default function AlternateInvestmentsPage() {
   const { confirm } = useConfirm();
   const [items, setItems] = useState<AlternateInvestment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [typeFilter, setTypeFilter] = useState<AltAssetType | 'all'>('all');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptDraft | null>(null);
   const today = todayInput();
 
   const load = () => {
-    getAlternateInvestments().then(r => setItems(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getAlternateInvestments()
+      .then(r => { setItems(r.data || []); setLoadError(''); })
+      .catch(err => setLoadError(apiErrorMessage(err, 'Failed to load alternate investments')))
+      .finally(() => setLoading(false));
   };
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const {
     editing, setEditing, form, setForm, idText, setIdText, presetNote, presetIndex, priceInclGst,
@@ -43,7 +50,7 @@ export default function AlternateInvestmentsPage() {
   const replaceItem = (updated: AlternateInvestment) => setItems(prev => prev.map(i => (i.id === updated.id ? updated : i)));
 
   const handleDelete = async (v: AlternateInvestment) => {
-    if (!await confirm({ message: `Delete ${v.provider} (${unitsLabel(v.asset_type, v.units)}) and its payout history?`, danger: true, confirmLabel: 'Delete' })) return;
+    if (!await confirm({ message: `Delete ${v.provider} (${unitsLabel(v.asset_type || 'vehicle', v.units)}) and its payout history?`, danger: true, confirmLabel: 'Delete' })) return;
     try { await deleteAlternateInvestment(v.id); toast('Deleted'); load(); }
     catch { toast('Failed to delete', 'error'); }
   };
@@ -105,40 +112,44 @@ export default function AlternateInvestmentsPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={openAdd}><Plus size={16} aria-hidden="true" />Add Investment</button>}
       </div>
 
-      {presentTypes.length > 1 && (
-        <div className="flex gap-2 mb-4" role="group" aria-label="Filter by asset type">
-          {(['all', ...presentTypes] as const).map(t => (
-            <button key={t} className={`btn btn-sm ${typeFilter === t ? 'btn-primary' : 'btn-outline'}`} aria-pressed={typeFilter === t} onClick={() => setTypeFilter(t)}>
-              {t === 'all' ? 'All' : ASSET_TYPES[t].label}
-            </button>
+      {loadError ? <LoadError message={loadError} onRetry={retry} /> : (
+        <>
+          {presentTypes.length > 1 && (
+            <div className="flex gap-2 mb-4" role="group" aria-label="Filter by asset type">
+              {(['all', ...presentTypes] as const).map(t => (
+                <button key={t} className={`btn btn-sm ${typeFilter === t ? 'btn-primary' : 'btn-outline'}`} aria-pressed={typeFilter === t} onClick={() => setTypeFilter(t)}>
+                  {t === 'all' ? 'All' : ASSET_TYPES[t].label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <PortfolioSummary shown={shown} />
+
+          {items.length === 0 ? (
+            <div className="empty-state">
+              <h3>No alternate investments yet</h3>
+              <p>Track operator-managed schemes such as EV fleet leasing or cow ownership: monthly payouts, overdue payments, buyback and actual returns.</p>
+              {!isViewOnly && <button className="btn btn-primary" onClick={openAdd}><Plus size={16} aria-hidden="true" />Add Investment</button>}
+            </div>
+          ) : shown.map(v => (
+            <InvestmentCard
+              key={v.id}
+              investment={v}
+              today={today}
+              isViewOnly={isViewOnly}
+              expanded={expanded === v.id}
+              onToggleExpanded={() => setExpanded(expanded === v.id ? null : v.id)}
+              onEdit={openEdit}
+              onDuplicate={openDuplicate}
+              onDelete={handleDelete}
+              onMarkAllDue={markAllDue}
+              onOpenReceipt={openReceipt}
+              onUndoReceipt={undoReceipt}
+            />
           ))}
-        </div>
+        </>
       )}
-
-      <PortfolioSummary shown={shown} />
-
-      {items.length === 0 ? (
-        <div className="empty-state">
-          <h3>No alternate investments yet</h3>
-          <p>Track operator-managed schemes such as EV fleet leasing or cow ownership: monthly payouts, overdue payments, buyback and actual returns.</p>
-          {!isViewOnly && <button className="btn btn-primary" onClick={openAdd}><Plus size={16} aria-hidden="true" />Add Investment</button>}
-        </div>
-      ) : shown.map(v => (
-        <InvestmentCard
-          key={v.id}
-          investment={v}
-          today={today}
-          isViewOnly={isViewOnly}
-          expanded={expanded === v.id}
-          onToggleExpanded={() => setExpanded(expanded === v.id ? null : v.id)}
-          onEdit={openEdit}
-          onDuplicate={openDuplicate}
-          onDelete={handleDelete}
-          onMarkAllDue={markAllDue}
-          onOpenReceipt={openReceipt}
-          onUndoReceipt={undoReceipt}
-        />
-      ))}
 
       {editing && (
         <InvestmentFormModal

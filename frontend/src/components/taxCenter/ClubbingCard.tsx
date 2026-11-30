@@ -9,6 +9,13 @@ export default function ClubbingCard({ report, readOnly, onChanged }: { report: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [s, setS] = useState<TaxSettings>(report.settings);
+  // Follow the saved settings whenever the report reloads with different values.
+  const [synced, setSynced] = useState<TaxSettings>(report.settings);
+  if (synced.ignore_spouse_clubbing !== report.settings.ignore_spouse_clubbing
+    || synced.ignore_minor_clubbing !== report.settings.ignore_minor_clubbing) {
+    setSynced(report.settings);
+    setS(report.settings);
+  }
   const update = async (patch: Partial<TaxSettings>) => {
     const prev = s;
     const next = { ...s, ...patch };
