@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 
 const TXN_LABELS: Record<OverdraftTxnType, string> = {
   withdrawal: 'Withdrawal (money drawn)',
@@ -32,6 +32,7 @@ export default function OverdraftsPage() {
   const { confirm } = useConfirm();
   const [items, setItems] = useState<Overdraft[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<Overdraft | null>(null);
   const [txnFor, setTxnFor] = useState<Overdraft | null>(null);
@@ -41,9 +42,10 @@ export default function OverdraftsPage() {
   const [txnForm, setTxnForm] = useState<AddOverdraftTransactionRequest>({ type: 'withdrawal', date: today(), amount: 0, notes: '' });
 
   const load = () => {
-    getOverdrafts().then(r => setItems(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getOverdrafts().then(r => { setItems(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load overdrafts'))).finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, [viewAsUserId]);
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,14 +120,18 @@ export default function OverdraftsPage() {
         Interest-only credit lines: you pay interest on what you've drawn, and repay principal whenever you want.
       </p>
 
-      <div className="card-grid mb-5">
-        <div className="stat-card"><div className="label">Outstanding</div><div className="value">{formatCurrency(totalOutstanding)}</div></div>
-        <div className="stat-card"><div className="label">Available Limit</div><div className="value positive">{formatCurrency(Math.max(totalLimit - totalOutstanding, 0))}</div></div>
-        <div className="stat-card"><div className="label">Monthly Interest (est.)</div><div className="value negative">{formatCurrency(totalMonthlyInterest)}</div></div>
-        <div className="stat-card"><div className="label">Total Interest Paid</div><div className="value">{formatCurrency(totalInterestPaid)}</div></div>
-      </div>
+      {!loadError && (
+        <div className="card-grid mb-5">
+          <div className="stat-card"><div className="label">Outstanding</div><div className="value">{formatCurrency(totalOutstanding)}</div></div>
+          <div className="stat-card"><div className="label">Available Limit</div><div className="value positive">{formatCurrency(Math.max(totalLimit - totalOutstanding, 0))}</div></div>
+          <div className="stat-card"><div className="label">Monthly Interest (est.)</div><div className="value negative">{formatCurrency(totalMonthlyInterest)}</div></div>
+          <div className="stat-card"><div className="label">Total Interest Paid</div><div className="value">{formatCurrency(totalInterestPaid)}</div></div>
+        </div>
+      )}
 
-      {items.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : items.length === 0 ? (
         <div className="empty-state">
           <h3>No overdrafts yet</h3>
           <p>Add an overdraft account to track withdrawals, interest and repayments.</p>

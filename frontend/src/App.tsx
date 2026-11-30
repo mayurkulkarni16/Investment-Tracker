@@ -72,7 +72,8 @@ function AppShell() {
       <div className="main-area">
       <TopBar onOpenMenu={() => setMobileOpen(true)} />
       <main className="main-content">
-        <ErrorBoundary key={pathname}>
+        {/* Remount the page when the viewed user changes, so it reloads from scratch instead of showing the previous user's state. */}
+        <ErrorBoundary key={`${pathname}:${viewAsUserId ?? ''}`}>
         <Suspense fallback={<PageSkeleton />}>
         <Routes>
             <Route path="/" element={<DashboardPage />} />

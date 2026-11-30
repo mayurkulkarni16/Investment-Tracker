@@ -98,3 +98,15 @@ export function PageSkeleton({ label = 'Loading' }: { label?: string }) {
     </div>
   );
 }
+
+// Shown in place of a page's content when its data couldn't be loaded, so a
+// failed request isn't mistaken for "no records yet".
+export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="card empty-state" role="alert">
+      <h3>Couldn't load this page</h3>
+      <p>{message}</p>
+      <button type="button" className="btn btn-primary" onClick={onRetry}>Try again</button>
+    </div>
+  );
+}

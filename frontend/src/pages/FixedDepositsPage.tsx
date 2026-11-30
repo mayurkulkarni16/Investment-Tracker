@@ -7,8 +7,9 @@ import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import RowActions from '../components/RowActions';
-import { FilterChips, PageSkeleton, SortableTh } from '../components/ui';
+import { FilterChips, LoadError, PageSkeleton, SortableTh } from '../components/ui';
 import { useSort } from '../utils/useSort';
+import { apiErrorMessage } from '../utils/errors';
 
 const FD_SORT: Record<string, (f: FixedDeposit) => string | number> = {
   bank_name: f => f.bank_name,
@@ -22,6 +23,7 @@ export default function FixedDepositsPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [fds, setFDs] = useState<FixedDeposit[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<FixedDeposit | null>(null);
   const [search, setSearch] = useState('');
@@ -41,10 +43,12 @@ export default function FixedDepositsPage() {
   });
 
   const load = () => {
-    getFixedDeposits().then(r => setFDs(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getFixedDeposits().then(r => { setFDs(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load fixed deposits'))).finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [viewAsUserId]);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,7 +113,7 @@ export default function FixedDepositsPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add FD</button>}
       </div>
 
-      {fds.length > 0 && (
+      {!loadError && fds.length > 0 && (
         <div className="card-grid stat-grid mb-5">
           <div className="stat-card">
             <div className="label">Active principal</div>
@@ -136,7 +140,9 @@ export default function FixedDepositsPage() {
         </div>
       )}
 
-      {fds.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : fds.length === 0 ? (
         <div className="empty-state">
           <h3>No fixed deposits yet</h3>
           <p>Add an FD to track its maturity date, interest payouts and returns.</p>

@@ -9,12 +9,13 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { apiErrorMessage } from '../utils/errors';
 import NotificationSettingsCard from '../components/NotificationSettingsCard';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 
 export default function SettingsPage() {
   const { user, updateUser, changePassword, viewAsUserId } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<UpdateProfileRequest>({});
@@ -28,8 +29,10 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const { confirm } = useConfirm();
 
-  const load = () => { getProfiles().then(r => { const p = r.data?.[0] || null; setProfile(p); setForm(p ? { name: p.name, relationship: p.relationship, color: p.color } : {}); if (!p) setCreating(true); }).catch(() => {}).finally(() => setLoading(false)); };
+  const load = () => { getProfiles().then(r => { const p = r.data?.[0] || null; setProfile(p); setForm(p ? { name: p.name, relationship: p.relationship, color: p.color } : {}); if (!p) setCreating(true); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load profile'))).finally(() => setLoading(false)); };
   useEffect(() => { load(); }, [viewAsUserId]);
+  // The error card stays until the reload succeeds, so the rest of Settings isn't remounted.
+  const retry = () => load();
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,65 +102,69 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <div className="card mb-4">
-        <div className="flex justify-between items-center mb-3">
-          <h3 className="text-lg fw-semibold">Profile</h3>
-          {!editing && !creating && profile && <button className="btn btn-sm btn-primary" onClick={() => setEditing(true)}>Edit</button>}
-        </div>
-        <p className="text-muted text-sm mb-3">
-          Add other family members, occupations, dates of birth and income on the <Link to="/family">Family</Link> page.
-        </p>
-        {creating ? (
-          <form onSubmit={handleCreate}>
-            <p className="text-muted mb-4">No profile found. Create one to get started.</p>
-            <div className="form-row">
-              <div className="form-group"><label>Name</label><input required value={createForm.name} onChange={e => setCreateForm({ ...createForm, name: e.target.value })} /></div>
-              <div className="form-group">
-                <label>Relationship</label>
-                <select value={createForm.relationship} onChange={e => setCreateForm({ ...createForm, relationship: e.target.value })}>
-                  <option value="self">Self</option><option value="spouse">Spouse</option><option value="parent">Parent</option>
-                  <option value="child">Child</option><option value="sibling">Sibling</option><option value="other">Other</option>
-                </select>
-              </div>
-            </div>
-            <div className="form-group">
-              <label>Color</label>
-              <input type="color" value={createForm.color} onChange={e => setCreateForm({ ...createForm, color: e.target.value })} style={{ width: 60, height: 36, padding: 2 }} />
-            </div>
-            <div className="modal-actions">
-              <button type="submit" className="btn btn-primary">Create Profile</button>
-            </div>
-          </form>
-        ) : !editing ? (
-          <div className="payout-list">
-            <div className="payout-item"><span>Name</span><span>{profile?.name || '-'}</span></div>
-            <div className="payout-item"><span>Relationship</span><span className="capitalize">{profile?.relationship || '-'}</span></div>
-            <div className="payout-item"><span>Color</span><span className="flex items-center gap-2"><span style={{ width: 16, height: 16, borderRadius: '50%', background: profile?.color || '#ccc', display: 'inline-block' }}></span>{profile?.color || '-'}</span></div>
-            <div className="payout-item"><span>Default</span><span>{profile?.is_default ? 'Yes' : 'No'}</span></div>
+      {loadError ? (
+        <div className="mb-4"><LoadError message={loadError} onRetry={retry} /></div>
+      ) : (
+        <div className="card mb-4">
+          <div className="flex justify-between items-center mb-3">
+            <h3 className="text-lg fw-semibold">Profile</h3>
+            {!editing && !creating && profile && <button className="btn btn-sm btn-primary" onClick={() => setEditing(true)}>Edit</button>}
           </div>
-        ) : (
-          <form onSubmit={handleSave}>
-            <div className="form-row">
-              <div className="form-group"><label>Name</label><input value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-              <div className="form-group">
-                <label>Relationship</label>
-                <select value={form.relationship || 'self'} onChange={e => setForm({ ...form, relationship: e.target.value })}>
-                  <option value="self">Self</option><option value="spouse">Spouse</option><option value="parent">Parent</option>
-                  <option value="child">Child</option><option value="sibling">Sibling</option><option value="other">Other</option>
-                </select>
+          <p className="text-muted text-sm mb-3">
+            Add other family members, occupations, dates of birth and income on the <Link to="/family">Family</Link> page.
+          </p>
+          {creating ? (
+            <form onSubmit={handleCreate}>
+              <p className="text-muted mb-4">No profile found. Create one to get started.</p>
+              <div className="form-row">
+                <div className="form-group"><label>Name</label><input required value={createForm.name} onChange={e => setCreateForm({ ...createForm, name: e.target.value })} /></div>
+                <div className="form-group">
+                  <label>Relationship</label>
+                  <select value={createForm.relationship} onChange={e => setCreateForm({ ...createForm, relationship: e.target.value })}>
+                    <option value="self">Self</option><option value="spouse">Spouse</option><option value="parent">Parent</option>
+                    <option value="child">Child</option><option value="sibling">Sibling</option><option value="other">Other</option>
+                  </select>
+                </div>
               </div>
+              <div className="form-group">
+                <label>Color</label>
+                <input type="color" value={createForm.color} onChange={e => setCreateForm({ ...createForm, color: e.target.value })} style={{ width: 60, height: 36, padding: 2 }} />
+              </div>
+              <div className="modal-actions">
+                <button type="submit" className="btn btn-primary">Create Profile</button>
+              </div>
+            </form>
+          ) : !editing ? (
+            <div className="payout-list">
+              <div className="payout-item"><span>Name</span><span>{profile?.name || '-'}</span></div>
+              <div className="payout-item"><span>Relationship</span><span className="capitalize">{profile?.relationship || '-'}</span></div>
+              <div className="payout-item"><span>Color</span><span className="flex items-center gap-2"><span style={{ width: 16, height: 16, borderRadius: '50%', background: profile?.color || '#ccc', display: 'inline-block' }}></span>{profile?.color || '-'}</span></div>
+              <div className="payout-item"><span>Default</span><span>{profile?.is_default ? 'Yes' : 'No'}</span></div>
             </div>
-            <div className="form-group">
-              <label>Color</label>
-              <input type="color" value={form.color || '#4f46e5'} onChange={e => setForm({ ...form, color: e.target.value })} style={{ width: 60, height: 36, padding: 2 }} />
-            </div>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-outline" onClick={() => setEditing(false)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Save</button>
-            </div>
-          </form>
-        )}
-      </div>
+          ) : (
+            <form onSubmit={handleSave}>
+              <div className="form-row">
+                <div className="form-group"><label>Name</label><input value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
+                <div className="form-group">
+                  <label>Relationship</label>
+                  <select value={form.relationship || 'self'} onChange={e => setForm({ ...form, relationship: e.target.value })}>
+                    <option value="self">Self</option><option value="spouse">Spouse</option><option value="parent">Parent</option>
+                    <option value="child">Child</option><option value="sibling">Sibling</option><option value="other">Other</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Color</label>
+                <input type="color" value={form.color || '#4f46e5'} onChange={e => setForm({ ...form, color: e.target.value })} style={{ width: 60, height: 36, padding: 2 }} />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setEditing(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save</button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
       <div className="card mb-4">
         <h3 className="text-lg fw-semibold mb-3">Backup & Export</h3>

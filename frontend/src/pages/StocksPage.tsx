@@ -8,8 +8,9 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { useAuth } from '../context/AuthContext';
 import BrokerImportModal from '../components/BrokerImportModal';
 import RowActions from '../components/RowActions';
-import { PageSkeleton, SortableTh } from '../components/ui';
+import { LoadError, PageSkeleton, SortableTh } from '../components/ui';
 import { useSort } from '../utils/useSort';
+import { apiErrorMessage } from '../utils/errors';
 
 const EXCHANGES: StockExchange[] = ['NSE', 'BSE'];
 const REFRESH_INTERVAL_MS = 60_000; // Auto-refresh every 60s during market hours
@@ -30,6 +31,7 @@ export default function StocksPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [stocks, setStocks] = useState<Stock[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showTx, setShowTx] = useState<string | null>(null);
@@ -51,8 +53,10 @@ export default function StocksPage() {
   const isMarketOpen = stocks.length > 0 ? stocks[0].is_market_open : false;
 
   const load = useCallback(() => {
-    getStocks().then(r => setStocks(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getStocks().then(r => { setStocks(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load stocks'))).finally(() => setLoading(false));
   }, []);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -172,7 +176,10 @@ export default function StocksPage() {
         )}
       </div>
 
-      {stocks.length === 0 ? (
+      {/* Background reloads (auto-refresh, after edits) keep showing loaded holdings if they fail. */}
+      {loadError && stocks.length === 0 ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : stocks.length === 0 ? (
         <div className="empty-state">
           <h3>No stocks yet</h3>
           <p>Add a stock by hand, or import your holdings from a broker statement.</p>

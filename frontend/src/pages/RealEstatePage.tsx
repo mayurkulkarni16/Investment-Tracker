@@ -10,7 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { apiErrorMessage } from '../utils/errors';
 import { Pencil, Trash2, Plus } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -30,19 +30,22 @@ export default function RealEstatePage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loans, setLoans] = useState<HomeLoan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Property | null>(null);
   const [form, setForm] = useState<PropertyRequest>(emptyForm);
 
   const load = useCallback(() => {
     getProperties()
-      .then(r => setProperties(r.data || []))
-      .catch(err => toast(apiErrorMessage(err, 'Failed to load properties'), 'error'))
+      .then(r => { setProperties(r.data || []); setLoadError(''); })
+      .catch(err => setLoadError(apiErrorMessage(err, 'Failed to load properties')))
       .finally(() => setLoading(false));
     getHomeLoans().then(r => setLoans(r.data || [])).catch(() => {});
-  }, [toast]);
+  }, []);
 
   useEffect(() => { load(); }, [load, viewAsUserId]);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
 
@@ -100,7 +103,7 @@ export default function RealEstatePage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={openAdd}><Plus size={16} aria-hidden="true" />Add Property</button>}
       </div>
 
-      {properties.length > 0 && (
+      {!loadError && properties.length > 0 && (
         <div className="card-grid stat-grid mb-5">
           <div className="stat-card">
             <div className="label">Owned Value</div>
@@ -123,7 +126,9 @@ export default function RealEstatePage() {
         </div>
       )}
 
-      {properties.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : properties.length === 0 ? (
         <div className="empty-state">
           <h3>No properties yet</h3>
           <p>Track homes, land and commercial property, and link them to your home loans to see equity.</p>

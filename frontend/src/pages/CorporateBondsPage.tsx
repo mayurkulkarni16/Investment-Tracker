@@ -7,7 +7,8 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChevronDown, Pencil, Trash2, Plus } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { FilterChips, PageSkeleton } from '../components/ui';
+import { FilterChips, LoadError, PageSkeleton } from '../components/ui';
+import { apiErrorMessage } from '../utils/errors';
 
 const BOND_TDS_ESTIMATE_RATE = 0.1;
 const formatBondPayment = (amount: number) => new Intl.NumberFormat('en-IN', {
@@ -21,6 +22,7 @@ export default function CorporateBondsPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [bonds, setBonds] = useState<CorporateBond[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<CorporateBond | null>(null);
   const { toast } = useToast();
@@ -44,10 +46,12 @@ export default function CorporateBondsPage() {
   const [editRepayments, setEditRepayments] = useState<PrincipalRepaymentInput[]>([]);
 
   const load = () => {
-    getCorporateBonds().then(r => setBonds(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getCorporateBonds().then(r => { setBonds(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load corporate bonds'))).finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [viewAsUserId]);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +130,7 @@ export default function CorporateBondsPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add Bond</button>}
       </div>
 
-      {bonds.length > 0 && (() => {
+      {!loadError && bonds.length > 0 && (() => {
         const totalInvested = bonds.reduce((s, b) => s + b.investment_amount, 0);
         const totalInterest = bonds.reduce((s, b) => s + b.total_interest_earned, 0);
         const totalPrincipalReturned = bonds.reduce((s, b) => s + b.total_principal_returned, 0);
@@ -177,7 +181,9 @@ export default function CorporateBondsPage() {
         );
       })()}
 
-      {bonds.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : bonds.length === 0 ? (
         <div className="empty-state">
           <h3>No corporate bonds yet</h3>
           <p>Add your first corporate bond to track interest payouts and principal repayments.</p>

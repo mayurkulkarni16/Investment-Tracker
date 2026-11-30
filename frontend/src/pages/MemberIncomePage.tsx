@@ -9,7 +9,7 @@ import { formatCurrency } from '../utils/format';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { apiErrorMessage } from '../utils/errors';
-import { PageSkeleton, Tabs } from '../components/ui';
+import { LoadError, PageSkeleton, Tabs } from '../components/ui';
 import InfoTooltip from '../components/InfoTooltip';
 
 const emptyPayslip = (month: string): Payslip => ({
@@ -78,11 +78,17 @@ export default function MemberIncomePage() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const fy = params.get('fy') || meta?.current_fy || '';
 
+  const loadMeta = () => {
+    familyTaxApi.meta().then(r => { setMeta(r.data); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load financial year details')));
+  };
+  const retry = () => { setLoadError(''); loadMeta(); };
+
   useEffect(() => {
-    familyTaxApi.meta().then(r => setMeta(r.data)).catch(() => {});
+    loadMeta();
     getProfiles().then(r => setProfile((r.data || []).find(p => p.id === profileId) || null)).catch(() => {});
   }, [profileId, viewAsUserId]);
 
@@ -164,6 +170,8 @@ export default function MemberIncomePage() {
       </div>
     );
   }
+  // Without tax meta (and no ?fy=) the financial year is unknown, so the page can't load.
+  if (loadError && !fy) return <LoadError message={loadError} onRetry={retry} />;
   if (!record || !fy) return <PageSkeleton label="Loading income" />;
 
   const sel = selected ? byMonth.get(selected) : undefined;

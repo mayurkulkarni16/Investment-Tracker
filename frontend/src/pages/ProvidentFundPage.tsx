@@ -8,12 +8,14 @@ import { useConfirm } from '../components/ConfirmDialog';
 import type { ParsedPFData } from '../utils/pfParser';
 import { ChevronDown, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
+import { apiErrorMessage } from '../utils/errors';
 
 export default function ProvidentFundPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [funds, setFunds] = useState<ProvidentFund[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showContrib, setShowContrib] = useState<string | null>(null);
   const [showEdit, setShowEdit] = useState<ProvidentFund | null>(null);
@@ -36,10 +38,12 @@ export default function ProvidentFundPage() {
   const [importMessage, setImportMessage] = useState('');
 
   const load = () => {
-    getProvidentFunds().then(r => setFunds(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getProvidentFunds().then(r => { setFunds(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load provident fund accounts'))).finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [viewAsUserId]);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,7 +147,7 @@ export default function ProvidentFundPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add PF Account</button>}
       </div>
 
-      {funds.length > 0 && (() => {
+      {!loadError && funds.length > 0 && (() => {
         const totalBalance = funds.reduce((s, f) => s + f.current_balance, 0);
         const totalEmployee = funds.reduce((s, f) => s + f.total_employee_contribution, 0);
         const totalEmployer = funds.reduce((s, f) => s + f.total_employer_contribution, 0);
@@ -176,7 +180,9 @@ export default function ProvidentFundPage() {
         );
       })()}
 
-      {funds.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : funds.length === 0 ? (
         <div className="empty-state">
           <h3>No PF accounts yet</h3>
           <p>Add your EPF, VPF, or PPF account to start tracking.</p>

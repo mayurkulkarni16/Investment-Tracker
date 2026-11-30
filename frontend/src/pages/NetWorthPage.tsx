@@ -7,8 +7,9 @@ import { useToast } from '../components/Toast';
 import { SegmentedControl } from '../components/charts';
 import { useAuth } from '../context/AuthContext';
 import { AreaChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Brush } from 'recharts';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 import { SERIES } from '../components/chartUtils';
+import { apiErrorMessage } from '../utils/errors';
 
 export default function NetWorthPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
@@ -16,6 +17,7 @@ export default function NetWorthPage() {
   const [history, setHistory] = useState<NetWorthSnapshot[]>([]);
   const [benchmarks, setBenchmarks] = useState<BenchmarkData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [range, setRange] = useState<'6m' | '1y' | '2y' | '3y' | 'all'>('all');
   const { toast } = useToast();
 
@@ -24,9 +26,11 @@ export default function NetWorthPage() {
       getNetWorthCurrent().then(r => setCurrent(r.data)),
       getNetWorthHistory().then(r => setHistory(r.data || [])),
       getBenchmarks('5y').then(r => setBenchmarks(r.data?.indices || [])).catch(() => {}),
-    ]).catch(() => {}).finally(() => setLoading(false));
+    ]).then(() => setLoadError('')).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load net worth'))).finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, [viewAsUserId]);
+
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleSnapshot = async () => {
     try { await takeNetWorthSnapshot(); toast('Snapshot taken'); load(); }
@@ -78,7 +82,9 @@ export default function NetWorthPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={handleSnapshot}>Take Snapshot</button>}
       </div>
 
-      {current && (
+      {loadError && <LoadError message={loadError} onRetry={retry} />}
+
+      {!loadError && current && (
         <div className="card-grid stat-grid mb-6">
           <div className="stat-card">
             <div className="label">Total Assets</div>
@@ -95,7 +101,7 @@ export default function NetWorthPage() {
         </div>
       )}
 
-      {current && (
+      {!loadError && current && (
         <div className="chart-grid gap-4 mb-6">
           <div className="card">
             <h3 className="text-lg fw-semibold mb-3">Assets Breakdown</h3>
@@ -123,7 +129,7 @@ export default function NetWorthPage() {
         </div>
       )}
 
-      {history.length > 0 && (
+      {!loadError && history.length > 0 && (
         <div className="card mb-5">
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-lg fw-semibold m-0">Net Worth Over Time</h3>
@@ -150,7 +156,7 @@ export default function NetWorthPage() {
         </div>
       )}
 
-      {benchmarkOverlay && benchmarkOverlay.length > 1 && (
+      {!loadError && benchmarkOverlay && benchmarkOverlay.length > 1 && (
         <div className="card">
           <h3 className="text-lg fw-semibold mb-4">Net Worth Growth vs Nifty 50</h3>
           <p className="text-muted text-sm mb-3">Both rebased to 0% at the start of the period. Net worth also grows with new savings and loan repayments, so this is not a measure of investment returns — see Portfolio XIRR on the dashboard for that.</p>

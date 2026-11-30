@@ -15,8 +15,9 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { Link2, Pencil, Trash2, Plus } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 import { SERIES } from '../components/chartUtils';
+import { apiErrorMessage } from '../utils/errors';
 
 const CATEGORIES = ['retirement', 'education', 'house', 'car', 'wedding', 'emergency', 'travel', 'other'];
 const ICONS: Record<string, string> = { retirement: '🏖️', education: '🎓', house: '🏠', car: '🚗', wedding: '💍', emergency: '🆘', travel: '✈️', other: '🎯' };
@@ -25,6 +26,7 @@ export default function GoalsPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [goals, setGoals] = useState<Goal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<Goal | null>(null);
   const [showLink, setShowLink] = useState<string | null>(null);
@@ -40,8 +42,9 @@ export default function GoalsPage() {
   const [selectedInvestments, setSelectedInvestments] = useState<{ id: string; name: string }[]>([]);
   const [loadingInv, setLoadingInv] = useState(false);
 
-  const load = () => { getGoals().then(r => setGoals(r.data || [])).catch(() => {}).finally(() => setLoading(false)); };
+  const load = () => { getGoals().then(r => { setGoals(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load goals'))).finally(() => setLoading(false)); };
   useEffect(() => { load(); }, [viewAsUserId]);
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const fetchInvestments = async (type: string) => {
     setLoadingInv(true);
@@ -100,7 +103,7 @@ export default function GoalsPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add Goal</button>}
       </div>
 
-      {goals.length > 0 && (() => {
+      {!loadError && goals.length > 0 && (() => {
         const totalTarget = goals.reduce((s, g) => s + g.target_amount, 0);
         const totalCurrent = goals.reduce((s, g) => s + g.current_value, 0);
         const onTrack = goals.filter(g => g.on_track).length;
@@ -127,7 +130,9 @@ export default function GoalsPage() {
         );
       })()}
 
-      {goals.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : goals.length === 0 ? (
         <div className="empty-state">
           <h3>No goals set</h3>
           <p>Start planning your financial future!</p>

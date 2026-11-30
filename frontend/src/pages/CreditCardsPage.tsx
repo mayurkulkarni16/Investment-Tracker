@@ -7,12 +7,14 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Gauge, Pencil, Plus, Trash2 } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
+import { apiErrorMessage } from '../utils/errors';
 
 export default function CreditCardsPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [cards, setCards] = useState<CreditCard[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -37,8 +39,9 @@ export default function CreditCardsPage() {
   const [editForm, setEditForm] = useState<UpdateCreditCardRequest>({});
   const [txnForm, setTxnForm] = useState<AddCardTransactionRequest>({ statement_id: '', date: '', description: '', amount: 0, category: '' });
 
-  const load = () => { getCreditCards().then(r => setCards(r.data || [])).catch(() => {}).finally(() => setLoading(false)); };
+  const load = () => { getCreditCards().then(r => { setCards(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load credit cards'))).finally(() => setLoading(false)); };
   useEffect(() => { load(); }, [viewAsUserId]);
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => { e.preventDefault(); try { await createCreditCard(form); setShowAdd(false); toast('Card added'); load(); } catch { toast('Failed to add card', 'error'); } };
   const handleDelete = async (id: string) => { if (!await confirm({ message: 'Delete this card?', danger: true, confirmLabel: 'Delete' })) return; try { await deleteCreditCard(id); toast('Card deleted'); load(); } catch { toast('Failed to delete', 'error'); } };
@@ -64,7 +67,7 @@ export default function CreditCardsPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add Card</button>}
       </div>
 
-      {cards.length > 0 && (() => {
+      {!loadError && cards.length > 0 && (() => {
         const totalRewards = cards.reduce((s, c) => s + (c.reward_points || 0), 0);
         const utilization = totalLimit > 0 ? (totalOutstanding / totalLimit) * 100 : 0;
         return (
@@ -89,7 +92,9 @@ export default function CreditCardsPage() {
         );
       })()}
 
-      {cards.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : cards.length === 0 ? (
         <div className="empty-state">
           <h3>No credit cards added yet</h3>
           <p>Add your first card to start tracking.</p>

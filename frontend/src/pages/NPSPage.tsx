@@ -7,13 +7,15 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import RowActions from '../components/RowActions';
-import { PageSkeleton } from '../components/ui';
+import { LoadError, PageSkeleton } from '../components/ui';
 import { SERIES } from '../components/chartUtils';
+import { apiErrorMessage } from '../utils/errors';
 
 export default function NPSPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
   const [accounts, setAccounts] = useState<NPSAccount[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEdit, setShowEdit] = useState<NPSAccount | null>(null);
   const [showContrib, setShowContrib] = useState<string | null>(null);
@@ -32,9 +34,10 @@ export default function NPSPage() {
   const [editForm, setEditForm] = useState<UpdateNPSAccountRequest>({});
 
   const load = () => {
-    getNPSAccounts().then(r => setAccounts(r.data || [])).catch(() => {}).finally(() => setLoading(false));
+    getNPSAccounts().then(r => { setAccounts(r.data || []); setLoadError(''); }).catch(err => setLoadError(apiErrorMessage(err, 'Failed to load NPS accounts'))).finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, [viewAsUserId]);
+  const retry = () => { setLoadError(''); setLoading(true); load(); };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +84,7 @@ export default function NPSPage() {
         {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add NPS Account</button>}
       </div>
 
-      {accounts.length > 0 && (() => {
+      {!loadError && accounts.length > 0 && (() => {
         const gainLoss = totalValue - totalContrib;
         const gainPct = totalContrib > 0 ? (gainLoss / totalContrib) * 100 : 0;
         return (
@@ -112,7 +115,9 @@ export default function NPSPage() {
         );
       })()}
 
-      {accounts.length === 0 ? (
+      {loadError ? (
+        <LoadError message={loadError} onRetry={retry} />
+      ) : accounts.length === 0 ? (
         <div className="empty-state">
           <h3>No NPS accounts</h3>
           <p>Add one to get started.</p>
