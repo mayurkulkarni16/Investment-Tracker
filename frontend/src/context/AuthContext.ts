@@ -8,6 +8,9 @@ export interface AuthContextType {
   isViewOnly: boolean;
   viewAsUserId: string | null;
   loading: boolean;
+  /** Set when the saved session couldn't be checked because the server was unreachable. */
+  sessionError: string;
+  retrySession: () => void;
   login: (email: string, password: string) => Promise<void>;
   signup: (name: string, email: string, password: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;

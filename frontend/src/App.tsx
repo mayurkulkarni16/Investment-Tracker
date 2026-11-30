@@ -130,13 +130,32 @@ function AuthRoutes() {
 }
 
 function AppRouter() {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionError, retrySession, logout } = useAuth();
 
   if (loading) {
     return (
       <div className="app-splash" role="status" aria-label="Loading FinBoard">
         <LogoMark size={44} />
         <span className="spinner" aria-hidden="true" />
+      </div>
+    );
+  }
+
+  // Signed in, but the server couldn't be reached to confirm it: keep the
+  // session and offer a retry rather than signing the user out.
+  if (!user && sessionError) {
+    return (
+      <div className="app-splash" role="alert">
+        <LogoMark size={44} />
+        <div className="text-center" style={{ maxWidth: 360, padding: '0 16px' }}>
+          <h2 className="text-lg fw-semibold mb-2">Can't reach FinBoard right now</h2>
+          <p className="text-muted text-sm">{sessionError}</p>
+          <p className="text-muted text-sm">You're still signed in. Try again in a moment.</p>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" className="btn btn-primary" onClick={retrySession}>Try again</button>
+          <button type="button" className="btn btn-outline" onClick={logout}>Sign out</button>
+        </div>
       </div>
     );
   }
