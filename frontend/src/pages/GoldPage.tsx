@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   getGoldHoldings, createGoldHolding, updateGoldHolding, deleteGoldHolding, setGoldRate, refreshGoldPrices,
-  getGoldMarketRate, GOLD_FORM_LABELS, isGramForm,
+  getGoldMarketRate, GOLD_FORM_LABELS, GOLD_RATE_SOURCE_LABELS, isGramForm,
 } from '../api/gold';
 import type { GoldHolding, GoldHoldingRequest, GoldForm, GoldMarketRate } from '../api/gold';
 import { formatCurrency, formatDate, formatPercent, toInputDate } from '../utils/format';
@@ -226,7 +226,7 @@ export default function GoldPage() {
           <button type="button" className="btn btn-outline" onClick={handleRefresh} disabled={busy || !hasEtf} title={hasEtf ? 'Fetch latest NSE prices for ETFs' : 'Add an ETF with a symbol to enable'}>
             Refresh ETF prices
           </button>
-          <span className="text-muted text-sm">Automatic prices use the daily per-gram rates from <a href="https://pngadgilandsons.com/gold-rates/" target="_blank" rel="noreferrer">P. N. Gadgil &amp; Sons</a>. Applying a manual rate switches all gram-based holdings to manual pricing.</span>
+          <span className="text-muted text-sm">Automatic prices use the daily per-gram rates from <a href="https://pngadgilandsons.com/gold-rates/" target="_blank" rel="noreferrer">P. N. Gadgil &amp; Sons</a>, falling back to <a href="https://ibjarates.com/" target="_blank" rel="noreferrer">IBJA</a> benchmark rates when PNG is unreachable. Applying a manual rate switches all gram-based holdings to manual pricing.</span>
         </div>
       )}
 
@@ -270,8 +270,8 @@ export default function GoldPage() {
                     <div>{h.current_price > 0 ? `${priceFormat.format(h.current_price)}${isGramForm(h.form) ? '/g' : '/unit'}` : '—'}</div>
                     {h.market_pricing === 'unavailable' && <div className="text-muted text-sm">Market rate unavailable · using {h.current_price > 0 ? 'saved price' : 'purchase cost'}</div>}
                     {isGramForm(h.form) && h.manual_price && <div className="text-muted text-sm">Manual</div>}
-                    {h.market_pricing === 'stale' && <div className="text-muted text-sm">Last available rate · PNG &amp; Sons</div>}
-                    {h.market_pricing === 'current' && <div className="text-muted text-sm">PNG &amp; Sons reference</div>}
+                    {h.market_pricing === 'stale' && <div className="text-muted text-sm">                    Last available rate · {GOLD_RATE_SOURCE_LABELS[h.price_source ?? 'png']}</div>}
+                                        {h.market_pricing === 'current' && <div className="text-muted text-sm">{GOLD_RATE_SOURCE_LABELS[h.price_source ?? 'png']} reference</div>}
                     {h.price_updated_at && <div className="text-muted text-sm">{formatDate(h.price_updated_at)}</div>}
                   </td>
                   <td className="num">{formatCurrency(h.current_value)}</td>
@@ -360,7 +360,7 @@ export default function GoldPage() {
                       <span className="text-muted text-sm" role="status">
                         {marketError || (marketRate
                           ? estimate
-                            ? `${marketRate.stale ? 'Last available rate' : quotedPrice === undefined ? 'Estimate from 24K' : 'Published rate'} · PNG & Sons · ${formatDate(marketRate.as_of)}`
+                            ? `${marketRate.stale ? 'Last available rate' : quotedPrice === undefined ? 'Estimate from 24K' : 'Published rate'} · ${GOLD_RATE_SOURCE_LABELS[marketRate.source]} · ${formatDate(marketRate.as_of)}`
                             : 'No published rate for this purity'
                           : 'Fetching the market rate…')}
                       </span>

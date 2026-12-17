@@ -29,6 +29,7 @@ type GoldHolding struct {
 	// Computed
 	StoredPrice    float64 `json:"stored_price" bson:"-"`
 	MarketPricing  string  `json:"market_pricing,omitempty" bson:"-"` // current, stale or unavailable
+	PriceSource    string  `json:"price_source,omitempty" bson:"-"`   // png or ibja when market-priced
 	CurrentValue   float64 `json:"current_value" bson:"-"`
 	GainLoss       float64 `json:"gain_loss" bson:"-"`
 	GainLossPct    float64 `json:"gain_loss_pct" bson:"-"`

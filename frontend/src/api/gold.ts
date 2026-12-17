@@ -19,6 +19,7 @@ export interface GoldHolding {
   stored_price: number;
   manual_price: boolean;
   market_pricing?: 'current' | 'stale' | 'unavailable';
+  price_source?: GoldRateSource;
   price_updated_at?: string;
   symbol: string;
   interest_rate: number;
@@ -48,10 +49,18 @@ export interface GoldHoldingRequest {
   notes: string;
 }
 
+export type GoldRateSource = 'png' | 'ibja';
+
+export const GOLD_RATE_SOURCE_LABELS: Record<GoldRateSource, string> = {
+  png: 'PNG & Sons',
+  ibja: 'IBJA',
+};
+
 export interface GoldMarketRate {
   rate_24k_per_gram: number;
   rates_by_purity: Partial<Record<number, number>>;
   as_of: string;
+  source: GoldRateSource;
   stale: boolean;
 }
 

@@ -41,7 +41,7 @@ type GoldService struct {
 func NewGoldService(repo *repository.GoldRepo, priceFetcher *StockPriceFetcher) *GoldService {
 	s := &GoldService{repo: repo, priceFetcher: priceFetcher}
 	s.market.fetch = func(ctx context.Context) (GoldMarketRate, error) {
-		return fetchGoldMarketRate(ctx, http.DefaultClient, pngGoldRatesURL)
+		return fetchGoldRate(ctx, http.DefaultClient, pngGoldRatesURL, ibjaRatesURL)
 	}
 	return s
 }
@@ -78,6 +78,7 @@ func valueGoldHolding(g *models.GoldHolding, rate GoldMarketRate, now time.Time)
 				g.MarketPricing = "stale"
 			}
 			g.CurrentPrice = rate.priceForPurity(g.Purity)
+			g.PriceSource = rate.Source
 			g.PriceUpdatedAt = &rate.AsOf
 		}
 	}

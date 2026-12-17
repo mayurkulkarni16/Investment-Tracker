@@ -28,7 +28,7 @@ func TestFetchGoldMarketRate(t *testing.T) {
 	}))
 	defer server.Close()
 
-	rate, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+"/metal-rates")
+	rate, err := fetchPNGGoldRate(t.Context(), server.Client(), server.URL+"/metal-rates")
 	if err != nil || !rate.AsOf.Equal(asOf) {
 		t.Fatalf("unexpected rate %+v (err %v)", rate, err)
 	}
@@ -38,7 +38,7 @@ func TestFetchGoldMarketRate(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/missing-18k", "/unsuccessful", "/bad-gateway"} {
-		if _, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+path); err == nil {
+		if _, err := fetchPNGGoldRate(t.Context(), server.Client(), server.URL+path); err == nil {
 			t.Errorf("%s: expected a provider error", path)
 		}
 	}
@@ -129,5 +129,55 @@ func TestValueGoldHoldingUsesMarketOnlyForAutomaticGramHoldings(t *testing.T) {
 				t.Fatalf("missing quote timestamp: %v", g.PriceUpdatedAt)
 			}
 		})
+	}
+}
+
+const ibjaFixture = `<a href="/uploads/Pdf_6466_20261217073520130.pdf">Previous 30 Days</a>
+<span id="lblGold999_AM">1,25,550</span><span id="lblGold999_PM">125600</span>
+<span id="lblGold995_AM">125050</span>
+<span id="lblGold916_AM">115000</span><span id="lblGold916_PM">0</span>
+<span id="lblGold750_AM">94160</span><span id="lblGold585_AM">73440</span>`
+
+func TestFetchIBJAGoldRate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			fmt.Fprint(w, ibjaFixture)
+			return
+		}
+		fmt.Fprint(w, `<span id="lblGold999_AM">125550</span>`)
+	}))
+	defer server.Close()
+
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, istZone)
+	rate, err := fetchIBJAGoldRate(t.Context(), server.Client(), server.URL+"/", now)
+	if err != nil || rate.Source != GoldSourceIBJA || !rate.AsOf.Equal(time.Date(2026, 12, 17, 7, 35, 20, 0, istZone)) {
+		t.Fatalf("unexpected rate %+v (err %v)", rate, err)
+	}
+	for purity, want := range map[float64]float64{24: 12560, 22: 11500, 18: 9416, 14: 7344} {
+		if got := rate.priceForPurity(purity); got != want {
+			t.Errorf("%gK: got %g, want %g INR/g", purity, got, want)
+		}
+	}
+	if _, err := fetchIBJAGoldRate(t.Context(), server.Client(), server.URL+"/partial", now); err == nil {
+		t.Error("expected an error for a page without a date and full rates")
+	}
+}
+
+func TestFetchGoldRateFallsBackToIBJA(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ibja" {
+			fmt.Fprint(w, ibjaFixture)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	rate, err := fetchGoldRate(t.Context(), server.Client(), server.URL+"/png", server.URL+"/ibja")
+	if err != nil || rate.Source != GoldSourceIBJA || rate.Rate24KPerGram != 12560 {
+		t.Fatalf("expected IBJA fallback, got %+v (err %v)", rate, err)
+	}
+	if _, err := fetchGoldRate(t.Context(), server.Client(), server.URL+"/png", server.URL+"/down"); err == nil {
+		t.Error("expected an error when both providers fail")
 	}
 }
