@@ -88,3 +88,47 @@ func (h *NPSHandler) AddContribution(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, account)
 }
+
+// RefreshNAV revalues one account (/:id/refresh-nav) or all of the user's
+// accounts (/refresh-nav) from the latest NPS Trust NAVs.
+func (h *NPSHandler) RefreshNAV(c *gin.Context) {
+	if id := c.Param("id"); id != "" {
+		account, err := h.service.RefreshNAV(c.Request.Context(), id)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, account)
+		return
+	}
+	userID := middleware.GetEffectiveUserID(c)
+	results, err := h.service.RefreshAllNAVs(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	accounts, err := h.service.GetAll(c.Request.Context(), userID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	if accounts == nil {
+		accounts = []models.NPSAccount{}
+	}
+	c.JSON(http.StatusOK, gin.H{"accounts": accounts, "results": results})
+}
+
+func (h *NPSHandler) ImportStatement(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	var req models.ImportNPSStatementRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid NPS statement data (maximum 1 MB)"})
+		return
+	}
+	account, err := h.service.ImportStatement(c.Request.Context(), c.Param("id"), req)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, account)
+}

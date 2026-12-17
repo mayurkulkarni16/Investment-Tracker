@@ -104,7 +104,7 @@ func New(db *mongo.Database, cfg *config.Config) *Container {
 	projectionService := services.NewProjectionService(mfRepo, fdRepo, pfRepo, stockRepo, bondRepo, npsRepo, sipRepo, homeLoanRepo, personalLoanRepo, altInvestmentRepo)
 	taxService := services.NewTaxService(mfRepo, fdRepo, pfRepo, npsRepo, bondRepo, homeLoanRepo, personalLoanRepo, stockRepo)
 	dashboardService := services.NewDashboardService(mfRepo, bondRepo, fdRepo, pfRepo, stockRepo, homeLoanRepo, personalLoanRepo, npsRepo, creditCardRepo, altInvestmentRepo, taxService)
-	npsService := services.NewNPSService(npsRepo)
+	npsService := services.NewNPSService(npsRepo, services.NewNPSNAVFetcher())
 	altInvestmentService := services.NewAlternateInvestmentService(altInvestmentRepo)
 	creditCardService := services.NewCreditCardService(creditCardRepo)
 	goalService := services.NewGoalService(goalRepo, mfRepo, stockRepo, fdRepo, pfRepo, npsRepo, bondRepo, sipRepo)
@@ -147,6 +147,7 @@ func New(db *mongo.Database, cfg *config.Config) *Container {
 	authService.SetMailer(messagingService)
 	scheduler.SetMessaging(messagingService)
 	scheduler.SetSIPService(sipService)
+	scheduler.SetNPSService(npsService)
 	documentService, err := services.NewDocumentService(db, documentRepo)
 	if err != nil {
 		panic("document storage: " + err.Error())

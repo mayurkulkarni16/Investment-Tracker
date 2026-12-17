@@ -270,6 +270,9 @@ func registerNPSRoutes(api *gin.RouterGroup, c *container.Container) {
 		nps.PUT("/:id", c.NPSHandler.Update)
 		nps.DELETE("/:id", c.NPSHandler.Delete)
 		nps.POST("/:id/contributions", c.NPSHandler.AddContribution)
+		nps.POST("/:id/statements", c.NPSHandler.ImportStatement)
+		nps.POST("/refresh-nav", c.NPSHandler.RefreshNAV)
+		nps.POST("/:id/refresh-nav", c.NPSHandler.RefreshNAV)
 	}
 }
 

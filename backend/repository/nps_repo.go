@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"investment-tracker/models"
@@ -10,6 +11,8 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 )
+
+var ErrNPSAccountChanged = errors.New("NPS account changed; reload it and try again")
 
 type NPSRepo struct {
 	collection *mongo.Collection
@@ -55,12 +58,20 @@ func (r *NPSRepo) GetByID(ctx context.Context, id primitive.ObjectID) (*models.N
 }
 
 func (r *NPSRepo) Update(ctx context.Context, account *models.NPSAccount) error {
-	account.UpdatedAt = time.Now()
-	res, err := r.collection.ReplaceOne(ctx, scoped(ctx, bson.M{"_id": account.ID}), account)
+	filter := scoped(ctx, bson.M{"_id": account.ID, "updated_at": account.UpdatedAt})
+	next := time.Now().Truncate(time.Millisecond)
+	if !next.After(account.UpdatedAt) {
+		next = account.UpdatedAt.Add(time.Millisecond)
+	}
+	account.UpdatedAt = next
+	res, err := r.collection.ReplaceOne(ctx, filter, account)
 	if err != nil {
 		return err
 	}
-	return requireMatch(res.MatchedCount)
+	if res.MatchedCount == 0 {
+		return ErrNPSAccountChanged
+	}
+	return nil
 }
 
 func (r *NPSRepo) Delete(ctx context.Context, id primitive.ObjectID) error {

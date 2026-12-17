@@ -12,11 +12,12 @@ import (
 )
 
 type NPSService struct {
-	repo *repository.NPSRepo
+	repo      *repository.NPSRepo
+	navSource npsNAVSource
 }
 
-func NewNPSService(repo *repository.NPSRepo) *NPSService {
-	return &NPSService{repo: repo}
+func NewNPSService(repo *repository.NPSRepo, navSource *NPSNAVFetcher) *NPSService {
+	return &NPSService{repo: repo, navSource: navSource}
 }
 
 func (s *NPSService) Create(ctx context.Context, userID string, req models.CreateNPSAccountRequest) (*models.NPSAccount, error) {

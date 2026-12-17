@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
-import { getNPSAccounts, createNPSAccount, updateNPSAccount, deleteNPSAccount, addNPSContribution } from '../api/nps';
+import { getNPSAccounts, createNPSAccount, updateNPSAccount, deleteNPSAccount, addNPSContribution, refreshNPSNAV } from '../api/nps';
 import type { NPSAccount, CreateNPSAccountRequest, UpdateNPSAccountRequest, AddNPSContributionRequest } from '../types';
-import { formatCurrency, formatPercent } from '../utils/format';
+import { formatCurrency, formatDate, formatPercent } from '../utils/format';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import RowActions from '../components/RowActions';
 import { LoadError, PageSkeleton } from '../components/ui';
 import { SERIES } from '../components/chartUtils';
 import { apiErrorMessage } from '../utils/errors';
+import NPSStatementImport from '../components/NPSStatementImport';
+import { NAVValuation, NPSContributions, StatementBalance, StatementTransactions } from '../components/NPSStatementTables';
+
+// Units in a statement older than this miss recent contributions' units.
+const STALE_UNITS_DAYS = 60;
+const unitsAge = (date: string) => Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000);
 
 export default function NPSPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
@@ -21,8 +27,10 @@ export default function NPSPage() {
   const [showContrib, setShowContrib] = useState<string | null>(null);
   const { toast } = useToast();
   const { confirm } = useConfirm();
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [importId, setImportId] = useState<string | null>(null);
+  const [details, setDetails] = useState<{ id: string; tab: 'balance' | 'transactions'; period: number } | null>(null);
   const [search, setSearch] = useState('');
+  const [refreshingNAV, setRefreshingNAV] = useState(false);
   const [form, setForm] = useState<CreateNPSAccountRequest>({
     account_holder_name: '', pran: '', account_type: 'tier_1', fund_manager: '',
     date_of_joining: '', equity_pct: 50, corporate_bond_pct: 30, govt_sec_pct: 20,
@@ -69,8 +77,25 @@ export default function NPSPage() {
     catch { toast('Failed to add contribution', 'error'); }
   };
 
+  const handleRefreshNAV = async () => {
+    setRefreshingNAV(true);
+    try {
+      const { data } = await refreshNPSNAV();
+      setAccounts(data.accounts || []);
+      const name = (id: string) => data.accounts.find(a => a.id === id)?.account_holder_name ?? 'Account';
+      const updated = data.results.filter(r => r.status === 'updated').length;
+      const problems = data.results.filter(r => r.status !== 'updated');
+      if (updated) toast(`Revalued ${updated} NPS account${updated === 1 ? '' : 's'} at the latest NAV`);
+      if (problems.length) toast(problems.map(r => `${name(r.account_id)}: ${r.message}`).join('; '), problems.some(r => r.status === 'failed') ? 'error' : 'info');
+    } catch (err) { toast(apiErrorMessage(err, 'Failed to refresh NAV'), 'error'); }
+    finally { setRefreshingNAV(false); }
+  };
+
   const totalValue = accounts.reduce((s, a) => s + a.current_value, 0);
   const totalContrib = accounts.reduce((s, a) => s + a.total_contribution, 0);
+  const importAccount = accounts.find(a => a.id === importId);
+  const detailAccount = accounts.find(a => a.id === details?.id);
+  const selectedStatement = detailAccount?.statements?.[details?.period ?? 0];
 
   if (loading) return <PageSkeleton label="Loading" />;
 
@@ -81,7 +106,12 @@ export default function NPSPage() {
           <h1>NPS Accounts</h1>
           <p className="text-muted text-base">Total Value: {formatCurrency(totalValue)} | Total Contributions: {formatCurrency(totalContrib)}</p>
         </div>
-        {!isViewOnly && <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add NPS Account</button>}
+        {!isViewOnly && <div className="header-actions">
+          {accounts.some(a => a.statements?.length) && <button className="btn btn-outline" disabled={refreshingNAV} onClick={handleRefreshNAV} title="Value statement units at the latest NAVs published by NPS Trust">
+            <RefreshCw size={15} className={refreshingNAV ? 'spin' : undefined} aria-hidden="true" />{refreshingNAV ? 'Refreshing…' : 'Refresh NAV'}
+          </button>}
+          <button className="btn btn-primary" onClick={() => setShowAdd(true)}><Plus size={16} aria-hidden="true" />Add NPS Account</button>
+        </div>}
       </div>
 
       {!loadError && accounts.length > 0 && (() => {
@@ -114,6 +144,9 @@ export default function NPSPage() {
           </div>
         );
       })()}
+      {accounts.some(a => a.statements?.length) && (
+        <p className="text-muted text-sm mb-3">Gain/loss and XIRR use the current value (from Refresh NAV, or entered manually) and recorded contributions. Incomplete contribution history can make these estimates inaccurate. NAV data from NPS Trust.</p>
+      )}
 
       {loadError ? (
         <LoadError message={loadError} onRetry={retry} />
@@ -131,7 +164,7 @@ export default function NPSPage() {
             </div>
           </div>
           {accounts.filter(a => !search || a.account_holder_name.toLowerCase().includes(search.toLowerCase()) || a.pran.toLowerCase().includes(search.toLowerCase())).map(a => (
-            <div key={a.id} className="card cursor-pointer" onClick={() => setExpanded(expanded === a.id ? null : a.id)}>
+            <div key={a.id} className="card">
               <div className="flex justify-between items-start">
                 <div>
                   <h3 className="text-lg fw-semibold">{a.account_holder_name}</h3>
@@ -139,7 +172,7 @@ export default function NPSPage() {
                 </div>
                 <div className="text-right">
                   <div className="text-2xl fw-bold">{formatCurrency(a.current_value)}</div>
-                  <div className="text-muted text-md">Contributed: {formatCurrency(a.total_contribution)}</div>
+                  <div className="text-muted text-md">Tracked contributions: {formatCurrency(a.total_contribution)}</div>
                   <div className="text-md fw-semibold" style={{ color: a.xirr >= 0 ? 'var(--success)' : 'var(--danger)' }}>XIRR: {formatPercent(a.xirr)}</div>
                 </div>
               </div>
@@ -151,13 +184,25 @@ export default function NPSPage() {
                 {a.alternate_pct > 0 && <div className="allocation-segment" style={{ width: `${a.alternate_pct}%`, background: SERIES.purple }}>A {a.alternate_pct}%</div>}
               </div>
 
+              {a.nav_valuation ? (() => {
+                const age = unitsAge(a.nav_valuation.units_as_of);
+                const stale = age > STALE_UNITS_DAYS;
+                return <p className="mt-2 text-sm" style={stale ? { padding: '8px 12px', background: 'var(--warning-soft)', borderRadius: 6, color: 'var(--warning-text)' } : { color: 'var(--text-muted)' }}>
+                  Valued at NAV of {formatDate(a.nav_valuation.nav_date)} · units as of {formatDate(a.nav_valuation.units_as_of)}
+                  {stale && <> ({age} days old). Contributions after that date are counted at cost, not market value. Import a newer statement for an accurate value.</>}
+                </p>;
+              })() : !!a.statements?.length && <p className="mt-2 text-sm text-muted">Current value is manually entered. Use Refresh NAV to value the statement units at the latest NAV.</p>}
+
               {a.section_80ccd1 > 0 && (
                 <div className="mt-2 text-md" style={{ padding: '8px 12px', background: 'var(--success-soft)', borderRadius: 6, color: 'var(--success-text)' }}>
                   Tax: 80CCD(1): {formatCurrency(a.section_80ccd1)} | 80CCD(1B): {formatCurrency(a.section_80ccd1b)} | 80CCD(2): {formatCurrency(a.section_80ccd2)}
                 </div>
               )}
 
-              <div className="mt-3 flex gap-2 items-center" onClick={e => e.stopPropagation()}>
+              <div className="mt-3 flex flex-wrap gap-2 items-center">
+                <button className="btn btn-sm btn-outline" onClick={() => setDetails({ id: a.id, tab: 'balance', period: 0 })}>View Balance</button>
+                <button className="btn btn-sm btn-outline" onClick={() => setDetails({ id: a.id, tab: 'transactions', period: 0 })}>View Transactions</button>
+                {!isViewOnly && <button className="btn btn-sm btn-outline" onClick={() => setImportId(a.id)}>Import Statement</button>}
                 {!isViewOnly && <button className="btn btn-sm btn-outline" onClick={() => { setShowContrib(a.id); setContribForm({ date: '', amount: 0, type: 'self' }); }}><Plus size={14} aria-hidden="true" />Contribution</button>}
                 {!isViewOnly && (
                   <RowActions
@@ -170,21 +215,49 @@ export default function NPSPage() {
                 )}
               </div>
 
-              {expanded === a.id && a.contributions?.length > 0 && (
-                <div className="mt-4">
-                  <h4 className="text-base fw-semibold mb-2">Contributions</h4>
-                  <table>
-                    <thead><tr><th>Date</th><th>Type</th><th className="text-right">Amount</th><th>FY</th></tr></thead>
-                    <tbody>
-                      {a.contributions.map((c, i) => (
-                        <tr key={i}><td>{new Date(c.date).toLocaleDateString()}</td><td>{c.type}</td><td className="text-right">{formatCurrency(c.amount)}</td><td>{c.fy}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
           ))}
+        </div>
+      )}
+
+      {importAccount && !isViewOnly && <NPSStatementImport
+        account={importAccount}
+        onClose={() => setImportId(null)}
+        onImported={account => {
+          setAccounts(current => current.map(a => a.id === account.id ? account : a));
+          setImportId(null);
+          setDetails({ id: account.id, tab: 'balance', period: 0 });
+          toast('NPS statement imported');
+        }}
+      />}
+
+      {details && detailAccount && (
+        <div className="modal-overlay" onClick={() => setDetails(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="nps-details-title" onClick={e => e.stopPropagation()} style={{ maxWidth: 860 }}>
+            <h2 id="nps-details-title">{detailAccount.account_holder_name}: {details.tab === 'balance' ? 'Balance' : 'Transactions'}</h2>
+            <div className="flex flex-wrap gap-2 mb-3">
+              <button type="button" className={`btn btn-sm ${details.tab === 'balance' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={details.tab === 'balance'} onClick={() => setDetails({ ...details, tab: 'balance' })}>Balance</button>
+              <button type="button" className={`btn btn-sm ${details.tab === 'transactions' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={details.tab === 'transactions'} onClick={() => setDetails({ ...details, tab: 'transactions' })}>Transactions</button>
+            </div>
+            {details.tab === 'balance' && (detailAccount.nav_valuation
+              ? <><h3 className="mb-2">Latest value</h3><NAVValuation valuation={detailAccount.nav_valuation} /><h3 className="mt-3 mb-2">Statement balance</h3></>
+              : <p className="mb-3">Manually tracked current value: <strong>{formatCurrency(detailAccount.current_value)}</strong></p>)}
+            {!!detailAccount.statements?.length && <div className="form-group">
+              <label htmlFor="nps-statement-period">Statement period</label>
+              <select id="nps-statement-period" value={details.period} onChange={e => setDetails({ ...details, period: Number(e.target.value) })}>
+                {detailAccount.statements.map((s, i) => <option key={`${s.period_from}:${s.period_to}`} value={i}>{formatDate(s.period_from)} to {formatDate(s.period_to)}</option>)}
+              </select>
+            </div>}
+            {details.tab === 'balance' ? (
+              selectedStatement ? <StatementBalance statement={selectedStatement} /> : <p className="text-muted">No statement balance available yet.</p>
+            ) : <>
+              <h3 className="mb-2">Scheme transactions</h3>
+              {selectedStatement ? <StatementTransactions statement={selectedStatement} /> : <p className="text-muted">No statement transactions available yet.</p>}
+              <h3 className="mt-3 mb-2">Tracked contributions (all periods)</h3>
+              <NPSContributions contributions={[...(detailAccount.contributions ?? [])].sort((a, b) => b.date.localeCompare(a.date))} />
+            </>}
+            <div className="modal-actions"><button type="button" className="btn btn-outline" onClick={() => setDetails(null)}>Close</button></div>
+          </div>
         </div>
       )}
 

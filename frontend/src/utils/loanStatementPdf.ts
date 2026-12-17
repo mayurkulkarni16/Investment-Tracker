@@ -16,30 +16,31 @@ export class PdfPasswordError extends Error {
  * text items are grouped by their vertical position and joined left-to-right with tabs.
  */
 export async function extractStatementLines(file: File, password: string): Promise<string[]> {
-  let pdf;
+  const task = pdfjsLib.getDocument({ data: await file.arrayBuffer(), password: password || undefined });
   try {
-    pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), password: password || undefined }).promise;
+    const pdf = await task.promise;
+    const lines: string[] = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const rows: { y: number; cells: { x: number; text: string }[] }[] = [];
+      for (const item of content.items) {
+        if (!('str' in item) || !item.str.trim()) continue;
+        const [x, y] = [item.transform[4], item.transform[5]];
+        let row = rows.find(r => Math.abs(r.y - y) <= 3);
+        if (!row) rows.push(row = { y, cells: [] });
+        row.cells.push({ x, text: item.str.trim() });
+      }
+      rows.sort((a, b) => b.y - a.y);
+      for (const row of rows) lines.push(row.cells.sort((a, b) => a.x - b.x).map(c => c.text).join('\t'));
+    }
+    return lines;
   } catch (err) {
     if (err instanceof Error && err.name === 'PasswordException') {
       throw new PdfPasswordError((err as Error & { code?: number }).code === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD);
     }
     throw err;
+  } finally {
+    await task.destroy();
   }
-
-  const lines: string[] = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const rows: { y: number; cells: { x: number; text: string }[] }[] = [];
-    for (const item of content.items) {
-      if (!('str' in item) || !item.str.trim()) continue;
-      const [x, y] = [item.transform[4], item.transform[5]];
-      let row = rows.find(r => Math.abs(r.y - y) <= 3);
-      if (!row) rows.push(row = { y, cells: [] });
-      row.cells.push({ x, text: item.str.trim() });
-    }
-    rows.sort((a, b) => b.y - a.y);
-    for (const row of rows) lines.push(row.cells.sort((a, b) => a.x - b.x).map(c => c.text).join('\t'));
-  }
-  return lines;
 }

@@ -20,6 +20,7 @@ type Scheduler struct {
 	notificationService *NotificationService
 	messaging           *MessagingService
 	sipService          *SIPService
+	npsService          *NPSService
 	stopCh              chan struct{}
 	stopOnce            sync.Once
 	runMu               sync.Mutex
@@ -41,6 +42,9 @@ func (s *Scheduler) SetMessaging(m *MessagingService) { s.messaging = m }
 
 // SetSIPService enables creating pending SIP installments on each run.
 func (s *Scheduler) SetSIPService(sips *SIPService) { s.sipService = sips }
+
+// SetNPSService enables revaluing NPS accounts from published NAVs.
+func (s *Scheduler) SetNPSService(nps *NPSService) { s.npsService = nps }
 
 // Start begins the daily scheduler (20:00 IST). It also runs the per-user tasks
 // shortly after startup, so hosts that sleep or restart (e.g. free tiers) still
@@ -69,6 +73,11 @@ func (s *Scheduler) refreshStalePrices(ctx context.Context) {
 	}
 	if _, err := s.stockService.RefreshStalePrices(ctx, staleAfter); err != nil {
 		log.Printf("[Scheduler] Startup stock price refresh error: %v", err)
+	}
+	if s.npsService != nil {
+		if _, err := s.npsService.RefreshStaleNAVs(ctx, staleAfter); err != nil {
+			log.Printf("[Scheduler] Startup NPS NAV refresh error: %v", err)
+		}
 	}
 }
 
@@ -123,6 +132,15 @@ func (s *Scheduler) runDailyTasks() {
 		log.Printf("[Scheduler] Stock price refresh error: %v", err)
 	} else {
 		log.Printf("[Scheduler] Refreshed prices for %d stocks", len(stocks))
+	}
+
+	// 2b. Revalue NPS accounts from the latest NAVs (all users)
+	if s.npsService != nil {
+		if results, err := s.npsService.RefreshAllNAVs(ctx, ""); err != nil {
+			log.Printf("[Scheduler] NPS NAV refresh error: %v", err)
+		} else {
+			log.Printf("[Scheduler] Revalued %d NPS accounts", len(results))
+		}
 	}
 
 	// 3. Per-user net worth snapshot and notifications
