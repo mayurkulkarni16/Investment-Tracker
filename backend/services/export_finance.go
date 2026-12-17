@@ -11,13 +11,13 @@ import (
 
 type financeExportRepos struct {
 	bank      *repository.BankAccountRepo
-	gold      *repository.GoldRepo
+	gold      *GoldService
 	property  *repository.PropertyRepo
 	insurance *repository.InsuranceRepo
 }
 
 // SetPersonalFinanceRepos adds bank accounts, gold, real estate and insurance to CSV exports.
-func (s *ExportService) SetPersonalFinanceRepos(bank *repository.BankAccountRepo, gold *repository.GoldRepo, property *repository.PropertyRepo, insurance *repository.InsuranceRepo) {
+func (s *ExportService) SetPersonalFinanceRepos(bank *repository.BankAccountRepo, gold *GoldService, property *repository.PropertyRepo, insurance *repository.InsuranceRepo) {
 	s.finance = &financeExportRepos{bank: bank, gold: gold, property: property, insurance: insurance}
 }
 
@@ -48,10 +48,7 @@ func (s *ExportService) exportGold(ctx context.Context, userID string, w *csv.Wr
 		return
 	}
 	items, _ := s.finance.gold.GetAll(ctx, userID)
-	now := time.Now()
-	for i := range items {
-		g := &items[i]
-		ComputeGold(g, now)
+	for _, g := range items {
 		w.Write([]string{
 			"Gold", g.Name, g.Form, fmt.Sprintf("%.4f", g.Quantity), fmt.Sprintf("%.0f", g.Purity),
 			fmt.Sprintf("%.2f", g.PurchasePrice), dateOrBlank(&g.PurchaseDate), fmt.Sprintf("%.2f", g.CurrentPrice),

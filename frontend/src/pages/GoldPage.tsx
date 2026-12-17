@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   getGoldHoldings, createGoldHolding, updateGoldHolding, deleteGoldHolding, setGoldRate, refreshGoldPrices,
-  GOLD_FORM_LABELS, isGramForm,
+  getGoldMarketRate, GOLD_FORM_LABELS, isGramForm,
 } from '../api/gold';
-import type { GoldHolding, GoldHoldingRequest, GoldForm } from '../api/gold';
+import type { GoldHolding, GoldHoldingRequest, GoldForm, GoldMarketRate } from '../api/gold';
 import { formatCurrency, formatDate, formatPercent, toInputDate } from '../utils/format';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -14,10 +14,13 @@ import RowActions from '../components/RowActions';
 import { PageSkeleton } from '../components/ui';
 
 const today = () => new Date().toISOString().split('T')[0];
+const priceFormat = new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
 
 const emptyForm = (): GoldHoldingRequest => ({
   name: '', form: 'physical', quantity: 0, purity: 22, purchase_price: 0,
-  purchase_date: today(), current_price: 0, symbol: '', interest_rate: 2.5, maturity_date: '', notes: '',
+  purchase_date: today(), current_price: 0, manual_price: false, symbol: '', interest_rate: 2.5, maturity_date: '', notes: '',
 });
 
 const formBadgeStyle: Record<GoldForm, React.CSSProperties> = {
@@ -42,15 +45,54 @@ export default function GoldPage() {
   const [form, setForm] = useState<GoldHoldingRequest>(emptyForm);
   const [rate, setRate] = useState('');
   const [busy, setBusy] = useState(false);
+  const [marketRate, setMarketRate] = useState<GoldMarketRate | null>(null);
+  const [marketError, setMarketError] = useState('');
+  const gramForm = isGramForm(form.form);
+  const autoPrice = gramForm && !form.manual_price;
 
-  const load = useCallback(() => {
-    getGoldHoldings()
-      .then(r => setHoldings(r.data || []))
-      .catch(err => toast(apiErrorMessage(err, 'Failed to load gold holdings'), 'error'))
-      .finally(() => setLoading(false));
+  const load = useCallback((signal?: AbortSignal) => {
+    getGoldHoldings(signal)
+      .then(r => { if (!signal?.aborted) setHoldings(r.data || []); })
+      .catch(err => { if (!signal?.aborted) toast(apiErrorMessage(err, 'Failed to load gold holdings'), 'error'); })
+      .finally(() => { if (!signal?.aborted) setLoading(false); });
   }, [toast]);
 
-  useEffect(() => { load(); }, [load, viewAsUserId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => { if (!document.hidden) load(controller.signal); };
+    load(controller.signal);
+    const interval = window.setInterval(refresh, 15 * 60 * 1000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load, viewAsUserId]);
+
+  useEffect(() => {
+    if (!showModal || !autoPrice) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      getGoldMarketRate(controller.signal)
+        .then(({ data }) => {
+          if (controller.signal.aborted) return;
+          setMarketRate(data);
+          setMarketError('');
+        })
+        .catch(err => {
+          if (controller.signal.aborted) return;
+          setMarketRate(null);
+          setMarketError(apiErrorMessage(err, 'Gold market rate is temporarily unavailable'));
+        });
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 15 * 60 * 1000);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [autoPrice, showModal]);
 
   const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
 
@@ -59,7 +101,7 @@ export default function GoldPage() {
     setForm({
       name: h.name, form: h.form, quantity: h.quantity, purity: h.purity || 24,
       purchase_price: h.purchase_price, purchase_date: toInputDate(h.purchase_date),
-      current_price: h.current_price, symbol: h.symbol || '', interest_rate: h.interest_rate,
+      current_price: h.stored_price, manual_price: h.manual_price, symbol: h.symbol || '', interest_rate: h.interest_rate,
       maturity_date: toInputDate(h.maturity_date), notes: h.notes || '',
     });
     setShowModal(true);
@@ -69,6 +111,8 @@ export default function GoldPage() {
     setForm(prev => ({
       ...prev,
       form: f,
+      current_price: isGramForm(f) || isGramForm(prev.form) ? 0 : prev.current_price,
+      manual_price: isGramForm(f) && prev.manual_price,
       purity: f === 'physical' ? (prev.purity || 22) : 24,
       interest_rate: f === 'sgb' ? (prev.interest_rate || 2.5) : prev.interest_rate,
     }));
@@ -107,7 +151,7 @@ export default function GoldPage() {
     try {
       const res = await setGoldRate(r);
       setHoldings(res.data || []);
-      toast('Gold rate updated');
+      toast('Manual gold rate applied to all gram-based holdings');
       setRate('');
     } catch (err) {
       toast(apiErrorMessage(err, 'Failed to set gold rate'), 'error');
@@ -134,7 +178,9 @@ export default function GoldPage() {
   const totalGrams = holdings.filter(h => isGramForm(h.form)).reduce((s, h) => s + h.quantity, 0);
   const interestTotal = holdings.reduce((s, h) => s + (h.interest_earned || 0), 0);
   const hasEtf = holdings.some(h => h.form === 'etf' && h.symbol);
-  const gramForm = isGramForm(form.form);
+  const estimate = marketRate
+    ? priceFormat.format(marketRate.rate_24k_per_gram * (form.form === 'physical' ? form.purity : 24) / 24)
+    : '';
 
   return (
     <div>
@@ -170,15 +216,15 @@ export default function GoldPage() {
         <div className="card flex gap-3 items-end flex-wrap">
           <form className="flex gap-2 items-end flex-wrap" onSubmit={handleSetRate}>
             <div className="form-group mb-0">
-              <label>Set today's 24K rate (₹/g)</label>
+              <label>Set manual 24K rate (₹/g)</label>
               <input type="number" step="0.01" min="0" placeholder="e.g. 7250" value={rate} onChange={e => setRate(e.target.value)} />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={busy || !rate}>Update Rate</button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !rate}>Apply Manual Rate</button>
           </form>
           <button type="button" className="btn btn-outline" onClick={handleRefresh} disabled={busy || !hasEtf} title={hasEtf ? 'Fetch latest NSE prices for ETFs' : 'Add an ETF with a symbol to enable'}>
             Refresh ETF prices
           </button>
-          <span className="text-muted text-sm">Physical, digital and SGB holdings are revalued pro rata by purity.</span>
+          <span className="text-muted text-sm">Automatic prices use a daily INR spot estimate by purity. Applying a manual rate switches all gram-based holdings to manual pricing.</span>
         </div>
       )}
 
@@ -219,7 +265,11 @@ export default function GoldPage() {
                   <td>{h.form === 'physical' ? `${h.purity}K` : '-'}</td>
                   <td className="num">{formatCurrency(h.purchase_price)}</td>
                   <td>
-                    <div>{formatCurrency(h.current_price)}{isGramForm(h.form) ? '/g' : '/unit'}</div>
+                    <div>{h.current_price > 0 ? `${priceFormat.format(h.current_price)}${isGramForm(h.form) ? '/g' : '/unit'}` : '—'}</div>
+                    {h.market_pricing === 'unavailable' && <div className="text-muted text-sm">Market rate unavailable · using {h.current_price > 0 ? 'saved price' : 'purchase cost'}</div>}
+                    {isGramForm(h.form) && h.manual_price && <div className="text-muted text-sm">Manual</div>}
+                    {h.market_pricing === 'stale' && <div className="text-muted text-sm">Last available spot rate</div>}
+                    {h.market_pricing === 'current' && <div className="text-muted text-sm">Market estimate</div>}
                     {h.price_updated_at && <div className="text-muted text-sm">{formatDate(h.price_updated_at)}</div>}
                   </td>
                   <td className="num">{formatCurrency(h.current_value)}</td>
@@ -276,7 +326,7 @@ export default function GoldPage() {
                 {form.form === 'physical' && (
                   <div className="form-group">
                     <label>Purity</label>
-                    <select value={form.purity} onChange={e => setForm({ ...form, purity: parseFloat(e.target.value) })}>
+                    <select value={form.purity} onChange={e => setForm({ ...form, purity: parseFloat(e.target.value), current_price: 0 })}>
                       <option value={24}>24K</option>
                       <option value={22}>22K</option>
                       <option value={18}>18K</option>
@@ -301,9 +351,28 @@ export default function GoldPage() {
                 </div>
                 <div className="form-group">
                   <label>{gramForm ? 'Current Price (₹/g)' : 'Current Price (₹/unit)'}</label>
-                  <input type="number" step="0.01" min="0" value={form.current_price || ''} onChange={e => setForm({ ...form, current_price: parseFloat(e.target.value) || 0 })} />
+                  {autoPrice ? (
+                    <>
+                      <input aria-label="Estimated current price per gram" readOnly value={estimate} placeholder={marketError ? 'Unavailable' : 'Fetching rate…'} />
+                      <span className="text-muted text-sm" role="status">
+                        {marketError || (marketRate
+                          ? `${marketRate.stale ? 'Last available spot rate' : 'Spot estimate'} · ${formatDate(marketRate.as_of)}`
+                          : 'Fetching the market rate…')}
+                      </span>
+                    </>
+                  ) : (
+                    <input type="number" step="0.01" min={gramForm ? '0.01' : '0'} required={gramForm} value={form.current_price || ''} onChange={e => setForm({ ...form, current_price: parseFloat(e.target.value) || 0 })} />
+                  )}
                 </div>
               </div>
+              {gramForm && (
+                <div className="form-group">
+                  <label>
+                    <input className="w-auto mr-2" type="checkbox" checked={form.manual_price} onChange={e => setForm({ ...form, manual_price: e.target.checked })} />Use a manual price
+                  </label>
+                  {autoPrice && <div className="text-muted text-sm">Updates daily. Estimate excludes taxes, making charges and dealer spreads.</div>}
+                </div>
+              )}
               {form.form === 'sgb' && (
                 <div className="form-row">
                   <div className="form-group">

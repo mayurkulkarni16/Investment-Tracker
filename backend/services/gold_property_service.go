@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"math"
+	"net/http"
 	"strings"
 	"time"
 
@@ -34,13 +35,55 @@ func growthCAGR(cost, value float64, start, now time.Time) float64 {
 type GoldService struct {
 	repo         *repository.GoldRepo
 	priceFetcher *StockPriceFetcher
+	market       goldRateCache
 }
 
 func NewGoldService(repo *repository.GoldRepo, priceFetcher *StockPriceFetcher) *GoldService {
-	return &GoldService{repo: repo, priceFetcher: priceFetcher}
+	s := &GoldService{repo: repo, priceFetcher: priceFetcher}
+	s.market.fetch = func(ctx context.Context) (GoldMarketRate, error) {
+		return fetchGoldMarketRate(ctx, http.DefaultClient, "https://api.gold-api.com/price/XAU",
+			"https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR")
+	}
+	return s
 }
 
 func isGramBased(form string) bool { return form == "physical" || form == "digital" || form == "sgb" }
+
+func (s *GoldService) MarketRate(ctx context.Context) (GoldMarketRate, error) {
+	return s.market.get(ctx, time.Now())
+}
+
+func (s *GoldService) valueHoldings(ctx context.Context, items ...*models.GoldHolding) {
+	now := time.Now()
+	var rate GoldMarketRate
+	for _, g := range items {
+		if isGramBased(g.Form) && !g.ManualPrice {
+			rate, _ = s.market.get(ctx, now) // Cache logs refresh errors; the valuation identifies its fallback.
+			break
+		}
+	}
+	for _, g := range items {
+		valueGoldHolding(g, rate, now)
+	}
+}
+
+func valueGoldHolding(g *models.GoldHolding, rate GoldMarketRate, now time.Time) {
+	g.StoredPrice = g.CurrentPrice
+	if isGramBased(g.Form) && !g.ManualPrice {
+		switch {
+		case rate.AsOf.IsZero():
+			g.MarketPricing = "unavailable"
+		default:
+			g.MarketPricing = "current"
+			if rate.Stale {
+				g.MarketPricing = "stale"
+			}
+			g.CurrentPrice = rate.priceForPurity(g.Purity)
+			g.PriceUpdatedAt = &rate.AsOf
+		}
+	}
+	ComputeGold(g, now)
+}
 
 func (s *GoldService) build(userID string, req models.GoldHoldingRequest, g *models.GoldHolding) error {
 	req.Form = strings.ToLower(strings.TrimSpace(req.Form))
@@ -76,9 +119,19 @@ func (s *GoldService) build(userID string, req models.GoldHoldingRequest, g *mod
 	if req.Form != "sgb" {
 		rate = 0
 	}
-	if g.CurrentPrice != req.CurrentPrice && req.CurrentPrice > 0 {
-		now := time.Now()
-		g.PriceUpdatedAt = &now
+	if !isGramBased(req.Form) {
+		g.ManualPrice = false
+	} else if req.ManualPrice != nil {
+		g.ManualPrice = *req.ManualPrice
+	} else if req.CurrentPrice > 0 && req.CurrentPrice != g.CurrentPrice {
+		g.ManualPrice = true
+	}
+	if g.CurrentPrice != req.CurrentPrice {
+		g.PriceUpdatedAt = nil
+		if req.CurrentPrice > 0 {
+			now := time.Now()
+			g.PriceUpdatedAt = &now
+		}
 	}
 	g.UserID, g.Name, g.Form, g.Quantity, g.Purity = userID, strings.TrimSpace(req.Name), req.Form, req.Quantity, purity
 	g.PurchasePrice, g.PurchaseDate, g.CurrentPrice = req.PurchasePrice, purchase, req.CurrentPrice
@@ -121,7 +174,7 @@ func (s *GoldService) Create(ctx context.Context, userID string, req models.Gold
 		return nil, err
 	}
 	g.ID = id
-	ComputeGold(g, time.Now())
+	s.valueHoldings(ctx, g)
 	return g, nil
 }
 
@@ -130,10 +183,11 @@ func (s *GoldService) GetAll(ctx context.Context, userID string) ([]models.GoldH
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	holdings := make([]*models.GoldHolding, len(items))
 	for i := range items {
-		ComputeGold(&items[i], now)
+		holdings[i] = &items[i]
 	}
+	s.valueHoldings(ctx, holdings...)
 	return items, nil
 }
 
@@ -146,7 +200,7 @@ func (s *GoldService) GetByID(ctx context.Context, id string) (*models.GoldHoldi
 	if err != nil {
 		return nil, err
 	}
-	ComputeGold(g, time.Now())
+	s.valueHoldings(ctx, g)
 	return g, nil
 }
 
@@ -166,7 +220,7 @@ func (s *GoldService) Update(ctx context.Context, id string, req models.GoldHold
 	if err := s.repo.Replace(ctx, oid, g); err != nil {
 		return nil, err
 	}
-	ComputeGold(g, time.Now())
+	s.valueHoldings(ctx, g)
 	return g, nil
 }
 
@@ -190,11 +244,8 @@ func (s *GoldService) SetRate(ctx context.Context, userID string, rate24K float6
 		if !isGramBased(g.Form) {
 			continue
 		}
-		purity := g.Purity
-		if purity == 0 {
-			purity = 24
-		}
-		g.CurrentPrice = round2(rate24K * purity / 24)
+		g.CurrentPrice = (GoldMarketRate{Rate24KPerGram: rate24K}).priceForPurity(g.Purity)
+		g.ManualPrice = true
 		g.PriceUpdatedAt = &now
 		g.UpdatedAt = now
 		if err := s.repo.Replace(ctx, g.ID, g); err != nil {

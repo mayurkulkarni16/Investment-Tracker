@@ -184,6 +184,15 @@ type GoldHandler struct{ service *services.GoldService }
 
 func NewGoldHandler(s *services.GoldService) *GoldHandler { return &GoldHandler{service: s} }
 
+func (h *GoldHandler) MarketRate(c *gin.Context) {
+	rate, err := h.service.MarketRate(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Gold market rate is temporarily unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, rate)
+}
+
 func (h *GoldHandler) GetAll(c *gin.Context) {
 	v, err := h.service.GetAll(c.Request.Context(), middleware.GetEffectiveUserID(c))
 	respond(c, v, err, "Holding not found")

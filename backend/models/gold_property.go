@@ -17,6 +17,7 @@ type GoldHolding struct {
 	PurchasePrice  float64            `json:"purchase_price" bson:"purchase_price"` // total cost incl. making charges
 	PurchaseDate   time.Time          `json:"purchase_date" bson:"purchase_date"`
 	CurrentPrice   float64            `json:"current_price" bson:"current_price"` // per gram (of this purity) or per unit
+	ManualPrice    bool               `json:"manual_price" bson:"manual_price,omitempty"`
 	PriceUpdatedAt *time.Time         `json:"price_updated_at,omitempty" bson:"price_updated_at,omitempty"`
 	Symbol         string             `json:"symbol" bson:"symbol"`               // NSE symbol for ETFs, e.g. GOLDBEES
 	InterestRate   float64            `json:"interest_rate" bson:"interest_rate"` // SGB: 2.5
@@ -26,6 +27,8 @@ type GoldHolding struct {
 	UpdatedAt      time.Time          `json:"updated_at" bson:"updated_at"`
 
 	// Computed
+	StoredPrice    float64 `json:"stored_price" bson:"-"`
+	MarketPricing  string  `json:"market_pricing,omitempty" bson:"-"` // current, stale or unavailable
 	CurrentValue   float64 `json:"current_value" bson:"-"`
 	GainLoss       float64 `json:"gain_loss" bson:"-"`
 	GainLossPct    float64 `json:"gain_loss_pct" bson:"-"`
@@ -41,6 +44,7 @@ type GoldHoldingRequest struct {
 	PurchasePrice float64 `json:"purchase_price" binding:"min=0"`
 	PurchaseDate  string  `json:"purchase_date" binding:"required"`
 	CurrentPrice  float64 `json:"current_price" binding:"min=0"`
+	ManualPrice   *bool   `json:"manual_price"`
 	Symbol        string  `json:"symbol"`
 	InterestRate  float64 `json:"interest_rate"`
 	MaturityDate  string  `json:"maturity_date"`

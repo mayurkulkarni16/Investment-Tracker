@@ -23,7 +23,7 @@ type NetWorthService struct {
 	creditCardRepo    *repository.CreditCardRepo
 	altInvestmentRepo *repository.AlternateInvestmentRepo
 	bankRepo          *repository.BankAccountRepo
-	goldRepo          *repository.GoldRepo
+	goldService       *GoldService
 	propertyRepo      *repository.PropertyRepo
 	insuranceRepo     *repository.InsuranceRepo
 	overdraftRepo     *repository.OverdraftRepo
@@ -59,8 +59,8 @@ func NewNetWorthService(
 
 // SetPersonalFinanceRepos plugs in the cash, gold, real-estate and insurance
 // holdings so they count towards net worth.
-func (s *NetWorthService) SetPersonalFinanceRepos(bank *repository.BankAccountRepo, gold *repository.GoldRepo, property *repository.PropertyRepo, insurance *repository.InsuranceRepo) {
-	s.bankRepo, s.goldRepo, s.propertyRepo, s.insuranceRepo = bank, gold, property, insurance
+func (s *NetWorthService) SetPersonalFinanceRepos(bank *repository.BankAccountRepo, gold *GoldService, property *repository.PropertyRepo, insurance *repository.InsuranceRepo) {
+	s.bankRepo, s.goldService, s.propertyRepo, s.insuranceRepo = bank, gold, property, insurance
 }
 
 // SetOverdraftRepo counts drawn overdraft balances as liabilities.
@@ -128,11 +128,10 @@ func (s *NetWorthService) ListItems(ctx context.Context, userID string) []models
 			}
 		}
 	}
-	if s.goldRepo != nil {
-		gold, _ := s.goldRepo.GetAll(ctx, userID)
-		for i := range gold {
-			ComputeGold(&gold[i], now)
-			add("gold", gold[i].ID.Hex(), gold[i].Name, "Gold", gold[i].CurrentValue, false)
+	if s.goldService != nil {
+		gold, _ := s.goldService.GetAll(ctx, userID)
+		for _, g := range gold {
+			add("gold", g.ID.Hex(), g.Name, "Gold", g.CurrentValue, false)
 		}
 	}
 	if s.propertyRepo != nil {
