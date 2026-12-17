@@ -16,25 +16,29 @@ func TestFetchGoldMarketRate(t *testing.T) {
 	asOf := time.Now().UTC().Truncate(time.Second)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/spot":
-			fmt.Fprintf(w, `{"symbol":"XAU","currency":"USD","price":3110.34768,"updatedAt":%q}`, asOf.Format(time.RFC3339))
-		case "/fx":
-			fmt.Fprint(w, `{"base":"USD","rates":{"INR":90}}`)
-		case "/missing-inr":
-			fmt.Fprint(w, `{"base":"USD","rates":{}}`)
+		case "/metal-rates":
+			fmt.Fprintf(w, `{"success":true,"timestamp":%q,"rates":{"goldPrice24K":12700,"goldPrice24K995":12670,"goldPrice22K":11684,"goldPrice18K":9843,"goldPrice14K":7620,"goldPrice9K":5080}}`, asOf.Format(time.RFC3339))
+		case "/missing-18k":
+			fmt.Fprintf(w, `{"success":true,"timestamp":%q,"rates":{"goldPrice24K":12700,"goldPrice22K":11684}}`, asOf.Format(time.RFC3339))
+		case "/unsuccessful":
+			fmt.Fprintf(w, `{"success":false,"timestamp":%q,"rates":{"goldPrice24K":12700,"goldPrice22K":11684,"goldPrice18K":9843}}`, asOf.Format(time.RFC3339))
 		default:
 			w.WriteHeader(http.StatusBadGateway)
 		}
 	}))
 	defer server.Close()
 
-	rate, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+"/spot", server.URL+"/fx")
-	if err != nil || rate.priceForPurity(24) != 9000 || rate.priceForPurity(22) != 8250 ||
-		rate.priceForPurity(18) != 6750 || !rate.AsOf.Equal(asOf) {
+	rate, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+"/metal-rates")
+	if err != nil || !rate.AsOf.Equal(asOf) {
 		t.Fatalf("unexpected rate %+v (err %v)", rate, err)
 	}
-	for _, path := range []string{"/missing-inr", "/bad-gateway"} {
-		if _, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+"/spot", server.URL+path); err == nil {
+	for purity, want := range map[float64]float64{24: 12700, 22: 11684, 18: 9843, 14: 7620, 9: 5080, 20: 10583.33} {
+		if got := rate.priceForPurity(purity); got != want {
+			t.Errorf("%gK: got %g, want %g INR/g", purity, got, want)
+		}
+	}
+	for _, path := range []string{"/missing-18k", "/unsuccessful", "/bad-gateway"} {
+		if _, err := fetchGoldMarketRate(t.Context(), server.Client(), server.URL+path); err == nil {
 			t.Errorf("%s: expected a provider error", path)
 		}
 	}
@@ -73,12 +77,12 @@ func TestGoldRateRefreshesAfterMidnightIST(t *testing.T) {
 	}
 }
 
-func TestGoldRateRetriesAnOldProviderQuoteOnTheSameDay(t *testing.T) {
-	now := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+func TestGoldRateRetriesYesterdaysQuoteUntilTodaysIsPublished(t *testing.T) {
+	now := time.Date(2026, 12, 21, 3, 30, 0, 0, time.UTC) // 09:00 IST
 	fetches := 0
 	cache := goldRateCache{fetch: func(context.Context) (GoldMarketRate, error) {
 		fetches++
-		asOf := now.Add(-48 * time.Hour)
+		asOf := now.Add(-23 * time.Hour) // yesterday's 10:00 IST quote, under 24h old
 		if fetches > 1 {
 			asOf = now
 		}
@@ -97,14 +101,14 @@ func TestGoldRateRetriesAnOldProviderQuoteOnTheSameDay(t *testing.T) {
 
 func TestValueGoldHoldingUsesMarketOnlyForAutomaticGramHoldings(t *testing.T) {
 	now := time.Now()
-	rate := GoldMarketRate{Rate24KPerGram: 9000, AsOf: now}
+	rate := GoldMarketRate{Rate24KPerGram: 12700, RatesByPurity: map[int]float64{24: 12700, 22: 11684, 18: 9843}, AsOf: now}
 	for _, tc := range []struct {
 		name, form, pricing string
 		manual              bool
 		stored, want        float64
 		market              GoldMarketRate
 	}{
-		{"automatic physical", "physical", "current", false, 7000, 8250, rate},
+		{"automatic physical", "physical", "current", false, 7000, 11684, rate},
 		{"market outage with saved price", "physical", "unavailable", false, 7000, 7000, GoldMarketRate{}},
 		{"market outage without saved price", "physical", "unavailable", false, 0, 0, GoldMarketRate{}},
 		{"manual override", "physical", "", true, 7000, 7000, rate},

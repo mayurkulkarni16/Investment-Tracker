@@ -178,8 +178,10 @@ export default function GoldPage() {
   const totalGrams = holdings.filter(h => isGramForm(h.form)).reduce((s, h) => s + h.quantity, 0);
   const interestTotal = holdings.reduce((s, h) => s + (h.interest_earned || 0), 0);
   const hasEtf = holdings.some(h => h.form === 'etf' && h.symbol);
-  const estimate = marketRate
-    ? priceFormat.format(marketRate.rate_24k_per_gram * (form.form === 'physical' ? form.purity : 24) / 24)
+  const karat = form.form === 'physical' ? form.purity : 24;
+  const quotedPrice = marketRate?.rates_by_purity?.[karat];
+  const estimate = marketRate?.rates_by_purity
+    ? priceFormat.format(quotedPrice ?? marketRate.rate_24k_per_gram * karat / 24)
     : '';
 
   return (
@@ -224,7 +226,7 @@ export default function GoldPage() {
           <button type="button" className="btn btn-outline" onClick={handleRefresh} disabled={busy || !hasEtf} title={hasEtf ? 'Fetch latest NSE prices for ETFs' : 'Add an ETF with a symbol to enable'}>
             Refresh ETF prices
           </button>
-          <span className="text-muted text-sm">Automatic prices use a daily INR spot estimate by purity. Applying a manual rate switches all gram-based holdings to manual pricing.</span>
+          <span className="text-muted text-sm">Automatic prices use the daily per-gram rates from <a href="https://pngadgilandsons.com/gold-rates/" target="_blank" rel="noreferrer">P. N. Gadgil &amp; Sons</a>. Applying a manual rate switches all gram-based holdings to manual pricing.</span>
         </div>
       )}
 
@@ -268,8 +270,8 @@ export default function GoldPage() {
                     <div>{h.current_price > 0 ? `${priceFormat.format(h.current_price)}${isGramForm(h.form) ? '/g' : '/unit'}` : '—'}</div>
                     {h.market_pricing === 'unavailable' && <div className="text-muted text-sm">Market rate unavailable · using {h.current_price > 0 ? 'saved price' : 'purchase cost'}</div>}
                     {isGramForm(h.form) && h.manual_price && <div className="text-muted text-sm">Manual</div>}
-                    {h.market_pricing === 'stale' && <div className="text-muted text-sm">Last available spot rate</div>}
-                    {h.market_pricing === 'current' && <div className="text-muted text-sm">Market estimate</div>}
+                    {h.market_pricing === 'stale' && <div className="text-muted text-sm">Last available rate · PNG &amp; Sons</div>}
+                    {h.market_pricing === 'current' && <div className="text-muted text-sm">PNG &amp; Sons reference</div>}
                     {h.price_updated_at && <div className="text-muted text-sm">{formatDate(h.price_updated_at)}</div>}
                   </td>
                   <td className="num">{formatCurrency(h.current_value)}</td>
@@ -327,6 +329,7 @@ export default function GoldPage() {
                   <div className="form-group">
                     <label>Purity</label>
                     <select value={form.purity} onChange={e => setForm({ ...form, purity: parseFloat(e.target.value), current_price: 0 })}>
+                      {![24, 22, 18].includes(form.purity) && <option value={form.purity}>{form.purity}K</option>}
                       <option value={24}>24K</option>
                       <option value={22}>22K</option>
                       <option value={18}>18K</option>
@@ -353,10 +356,12 @@ export default function GoldPage() {
                   <label>{gramForm ? 'Current Price (₹/g)' : 'Current Price (₹/unit)'}</label>
                   {autoPrice ? (
                     <>
-                      <input aria-label="Estimated current price per gram" readOnly value={estimate} placeholder={marketError ? 'Unavailable' : 'Fetching rate…'} />
+                      <input aria-label="Estimated current price per gram" readOnly value={estimate} placeholder={marketError || (marketRate && !estimate) ? 'Unavailable' : 'Fetching rate…'} />
                       <span className="text-muted text-sm" role="status">
                         {marketError || (marketRate
-                          ? `${marketRate.stale ? 'Last available spot rate' : 'Spot estimate'} · ${formatDate(marketRate.as_of)}`
+                          ? estimate
+                            ? `${marketRate.stale ? 'Last available rate' : quotedPrice === undefined ? 'Estimate from 24K' : 'Published rate'} · PNG & Sons · ${formatDate(marketRate.as_of)}`
+                            : 'No published rate for this purity'
                           : 'Fetching the market rate…')}
                       </span>
                     </>
@@ -370,7 +375,7 @@ export default function GoldPage() {
                   <label>
                     <input className="w-auto mr-2" type="checkbox" checked={form.manual_price} onChange={e => setForm({ ...form, manual_price: e.target.checked })} />Use a manual price
                   </label>
-                  {autoPrice && <div className="text-muted text-sm">Updates daily. Estimate excludes taxes, making charges and dealer spreads.</div>}
+                  {autoPrice && <div className="text-muted text-sm">Updates daily. The published metal rate is not a final jewellery bill or buyback quote.</div>}
                 </div>
               )}
               {form.form === 'sgb' && (

@@ -41,8 +41,7 @@ type GoldService struct {
 func NewGoldService(repo *repository.GoldRepo, priceFetcher *StockPriceFetcher) *GoldService {
 	s := &GoldService{repo: repo, priceFetcher: priceFetcher}
 	s.market.fetch = func(ctx context.Context) (GoldMarketRate, error) {
-		return fetchGoldMarketRate(ctx, http.DefaultClient, "https://api.gold-api.com/price/XAU",
-			"https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR")
+		return fetchGoldMarketRate(ctx, http.DefaultClient, pngGoldRatesURL)
 	}
 	return s
 }

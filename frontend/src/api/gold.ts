@@ -50,6 +50,7 @@ export interface GoldHoldingRequest {
 
 export interface GoldMarketRate {
   rate_24k_per_gram: number;
+  rates_by_purity: Partial<Record<number, number>>;
   as_of: string;
   stale: boolean;
 }

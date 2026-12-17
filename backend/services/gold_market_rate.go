@@ -13,31 +13,33 @@ import (
 )
 
 const (
-	gramsPerTroyOunce = 31.1034768
-	goldQuoteMaxAge   = 24 * time.Hour
-	goldQuoteRetry    = 15 * time.Minute
+	goldQuoteRetry  = 15 * time.Minute
+	pngGoldRatesURL = "https://pngadgilandsons.com/wp-json/custom/v1/metal-rates"
 )
 
 type GoldMarketRate struct {
-	Rate24KPerGram float64   `json:"rate_24k_per_gram"`
-	AsOf           time.Time `json:"as_of"`
-	Stale          bool      `json:"stale"`
+	Rate24KPerGram float64         `json:"rate_24k_per_gram"`
+	RatesByPurity  map[int]float64 `json:"rates_by_purity"`
+	AsOf           time.Time       `json:"as_of"`
+	Stale          bool            `json:"stale"`
 }
 
 func (r GoldMarketRate) priceForPurity(purity float64) float64 {
 	if purity == 0 {
 		purity = 24
 	}
+	if karat := int(purity); float64(karat) == purity && r.RatesByPurity[karat] > 0 {
+		return round2(r.RatesByPurity[karat])
+	}
 	return round2(r.Rate24KPerGram * purity / 24)
 }
 
 type goldRateCache struct {
-	mu       sync.Mutex
-	fetch    func(context.Context) (GoldMarketRate, error)
-	rate     GoldMarketRate
-	fetchDay string
-	retryAt  time.Time
-	lastErr  error
+	mu      sync.Mutex
+	fetch   func(context.Context) (GoldMarketRate, error)
+	rate    GoldMarketRate
+	retryAt time.Time
+	lastErr error
 }
 
 func (c *goldRateCache) get(ctx context.Context, now time.Time) (GoldMarketRate, error) {
@@ -45,7 +47,9 @@ func (c *goldRateCache) get(ctx context.Context, now time.Time) (GoldMarketRate,
 	defer c.mu.Unlock()
 
 	day := now.In(istZone).Format(time.DateOnly)
-	if (c.fetchDay < day || now.Sub(c.rate.AsOf) > goldQuoteMaxAge) && !now.Before(c.retryAt) {
+	// The jeweller publishes once each morning; keep polling until today's quote appears.
+	isOld := func(r GoldMarketRate) bool { return r.AsOf.In(istZone).Format(time.DateOnly) < day }
+	if isOld(c.rate) && !now.Before(c.retryAt) {
 		// All requests share the result, even if the request that starts the fetch disconnects.
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		rate, err := c.fetch(fetchCtx)
@@ -55,8 +59,8 @@ func (c *goldRateCache) get(ctx context.Context, now time.Time) (GoldMarketRate,
 			log.Printf("Gold market rate refresh failed: %v", err)
 			c.retryAt = now.Add(goldQuoteRetry)
 		} else {
-			c.rate, c.fetchDay, c.retryAt = rate, day, time.Time{}
-			if now.Sub(rate.AsOf) > goldQuoteMaxAge {
+			c.rate, c.retryAt = rate, time.Time{}
+			if isOld(rate) {
 				c.retryAt = now.Add(goldQuoteRetry)
 			}
 		}
@@ -65,40 +69,42 @@ func (c *goldRateCache) get(ctx context.Context, now time.Time) (GoldMarketRate,
 	if rate.AsOf.IsZero() {
 		return rate, c.lastErr
 	}
-	rate.Stale = c.fetchDay < day || now.Sub(rate.AsOf) > goldQuoteMaxAge
+	rate.Stale = isOld(rate)
 	return rate, nil
 }
 
-func fetchGoldMarketRate(ctx context.Context, client *http.Client, spotURL, fxURL string) (GoldMarketRate, error) {
-	var spot struct {
-		Symbol    string    `json:"symbol"`
-		Currency  string    `json:"currency"`
-		Price     float64   `json:"price"`
-		UpdatedAt time.Time `json:"updatedAt"`
+func fetchGoldMarketRate(ctx context.Context, client *http.Client, url string) (GoldMarketRate, error) {
+	var quote struct {
+		Success   bool      `json:"success"`
+		Timestamp time.Time `json:"timestamp"`
+		Rates     struct {
+			Gold24K float64 `json:"goldPrice24K"`
+			Gold22K float64 `json:"goldPrice22K"`
+			Gold18K float64 `json:"goldPrice18K"`
+			Gold14K float64 `json:"goldPrice14K"`
+			Gold9K  float64 `json:"goldPrice9K"`
+		} `json:"rates"`
 	}
-	if err := decodeGoldQuote(ctx, client, spotURL, &spot); err != nil {
-		return GoldMarketRate{}, fmt.Errorf("XAU spot quote: %w", err)
+	if err := decodeGoldQuote(ctx, client, url, &quote); err != nil {
+		return GoldMarketRate{}, fmt.Errorf("P. N. Gadgil & Sons gold quote: %w", err)
 	}
-	if spot.Symbol != "XAU" || spot.Currency != "USD" || !positiveFinite(spot.Price) ||
-		spot.UpdatedAt.IsZero() || spot.UpdatedAt.After(time.Now().Add(5*time.Minute)) {
-		return GoldMarketRate{}, fmt.Errorf("invalid XAU spot quote")
+	if !quote.Success || quote.Timestamp.IsZero() || quote.Timestamp.After(time.Now().Add(5*time.Minute)) {
+		return GoldMarketRate{}, fmt.Errorf("invalid P. N. Gadgil & Sons gold quote status or timestamp")
 	}
-	var fx struct {
-		Base  string             `json:"base"`
-		Rates map[string]float64 `json:"rates"`
+	rates := map[int]float64{
+		24: quote.Rates.Gold24K, 22: quote.Rates.Gold22K, 18: quote.Rates.Gold18K,
+		14: quote.Rates.Gold14K, 9: quote.Rates.Gold9K,
 	}
-	if err := decodeGoldQuote(ctx, client, fxURL, &fx); err != nil {
-		return GoldMarketRate{}, fmt.Errorf("USD/INR quote: %w", err)
+	for purity, price := range rates {
+		if price > 0 && !math.IsInf(price, 0) {
+			continue
+		}
+		if purity == 24 || purity == 22 || purity == 18 {
+			return GoldMarketRate{}, fmt.Errorf("invalid %dK rate in P. N. Gadgil & Sons gold quote", purity)
+		}
+		delete(rates, purity)
 	}
-	rate := spot.Price * fx.Rates["INR"] / gramsPerTroyOunce
-	if fx.Base != "USD" || !positiveFinite(rate) {
-		return GoldMarketRate{}, fmt.Errorf("invalid USD/INR quote")
-	}
-	return GoldMarketRate{Rate24KPerGram: rate, AsOf: spot.UpdatedAt}, nil
-}
-
-func positiveFinite(value float64) bool {
-	return value > 0 && !math.IsInf(value, 0)
+	return GoldMarketRate{Rate24KPerGram: rates[24], RatesByPurity: rates, AsOf: quote.Timestamp}, nil
 }
 
 func decodeGoldQuote(ctx context.Context, client *http.Client, url string, dest any) error {
