@@ -3,7 +3,7 @@ package services
 import (
 	"context"
 	"math"
-	"sort"
+	"strings"
 	"time"
 
 	"investment-tracker/models"
@@ -14,10 +14,11 @@ import (
 
 type HomeLoanService struct {
 	repo *repository.HomeLoanRepo
+	now  func() time.Time
 }
 
 func NewHomeLoanService(repo *repository.HomeLoanRepo) *HomeLoanService {
-	return &HomeLoanService{repo: repo}
+	return &HomeLoanService{repo: repo, now: time.Now}
 }
 
 func (s *HomeLoanService) Create(ctx context.Context, userID string, req models.CreateHomeLoanRequest) (*models.HomeLoan, error) {
@@ -30,52 +31,43 @@ func (s *HomeLoanService) Create(ctx context.Context, userID string, req models.
 		return nil, err
 	}
 
-	emi := calculateEMI(req.DisbursedAmount, req.InterestRate, req.TenureMonths)
-	endDate := emiStart.AddDate(0, req.TenureMonths, 0)
-
-	// For under-construction: EMI is still paid on disbursed amount from the start
-	isUC := req.IsUnderConstruction
-
+	// Under-construction loans track each tranche; the first one is the initial disbursement.
 	initialDisbursements := []models.DisbursementEntry{}
-	if isUC {
-		// Record initial disbursement as tranche 1 (no pre-EMI for first tranche)
+	if req.IsUnderConstruction {
 		initialDisbursements = append(initialDisbursements, models.DisbursementEntry{
 			DisbursementID: uuid.New().String(),
 			Date:           disbDate,
 			Amount:         req.DisbursedAmount,
-			Tranche:        1,
 			Notes:          "Initial disbursement",
 		})
 	}
 
 	loan := &models.HomeLoan{
-		UserID:                userID,
-		BankName:              req.BankName,
-		LoanAccountNumber:     req.LoanAccountNumber,
-		PropertyAddress:       req.PropertyAddress,
-		LoanPurpose:           req.LoanPurpose,
-		SanctionedAmount:      req.SanctionedAmount,
-		DisbursedAmount:       req.DisbursedAmount,
-		InterestRate:          req.InterestRate,
-		RateType:              req.RateType,
-		TenureMonths:          req.TenureMonths,
-		EMIAmount:             emi,
-		EMIStartDate:          emiStart,
-		DisbursementDate:      disbDate,
-		CoBorrower:            req.CoBorrower,
-		IsUnderConstruction:   isUC,
-		FullEMIStarted:        true,
-		Disbursements:         initialDisbursements,
-		PreEMIsPaid:           []models.PreEMIEntry{},
-		RateChangeHistory:     []models.RateChangeEntry{},
-		EMIsPaid:              []models.EMIEntry{},
-		Prepayments:           []models.Prepayment{},
-		OutstandingPrincipal:  req.DisbursedAmount,
-		RemainingTenureMonths: req.TenureMonths,
-		LoanEndDate:           endDate,
-		Status:                models.LoanActive,
-		Notes:                 req.Notes,
+		UserID:              userID,
+		BankName:            req.BankName,
+		LoanAccountNumber:   req.LoanAccountNumber,
+		PropertyAddress:     req.PropertyAddress,
+		LoanPurpose:         req.LoanPurpose,
+		SanctionedAmount:    req.SanctionedAmount,
+		DisbursedAmount:     req.DisbursedAmount,
+		InterestRate:        req.InterestRate,
+		InitialInterestRate: req.InterestRate,
+		RateType:            req.RateType,
+		TenureMonths:        req.TenureMonths,
+		EMIStartDate:        emiStart,
+		DisbursementDate:    disbDate,
+		CoBorrower:          req.CoBorrower,
+		IsUnderConstruction: req.IsUnderConstruction,
+		FullEMIStarted:      true,
+		Disbursements:       initialDisbursements,
+		PreEMIsPaid:         []models.PreEMIEntry{},
+		RateChangeHistory:   []models.RateChangeEntry{},
+		EMIsPaid:            []models.EMIEntry{},
+		Prepayments:         []models.Prepayment{},
+		LoanEndDate:         emiStart.AddDate(0, req.TenureMonths, 0),
+		Notes:               req.Notes,
 	}
+	replayHomeLoan(loan, s.now())
 
 	if err := s.repo.Create(ctx, loan); err != nil {
 		return nil, err
@@ -152,8 +144,9 @@ func (s *HomeLoanService) Delete(ctx context.Context, id string) error {
 	return s.repo.Delete(ctx, objID)
 }
 
-// RecordEMIPayment marks an EMI month as paid
-func (s *HomeLoanService) RecordEMIPayment(ctx context.Context, id string, req models.AddEMIPaymentRequest) (*models.HomeLoan, error) {
+// mutate loads a loan, applies a change to its dated entries, then replays the whole
+// history so every figure reflects the state on each entry's own date.
+func (s *HomeLoanService) mutate(ctx context.Context, id string, apply func(*models.HomeLoan) error) (*models.HomeLoan, error) {
 	objID, err := parseObjectID(id)
 	if err != nil {
 		return nil, err
@@ -162,47 +155,11 @@ func (s *HomeLoanService) RecordEMIPayment(ctx context.Context, id string, req m
 	if err != nil {
 		return nil, err
 	}
-
-	paidDate, err := parseDate(req.PaidDate)
-	if err != nil {
+	ensureHomeLoanIDs(loan)
+	if err := apply(loan); err != nil {
 		return nil, err
 	}
-
-	// Calculate principal/interest split for this EMI
-	monthlyRate := loan.InterestRate / 100 / 12
-	interestPortion := math.Round(loan.OutstandingPrincipal*monthlyRate*100) / 100
-	principalPortion := math.Round((loan.EMIAmount-interestPortion)*100) / 100
-	outstandingAfter := math.Round((loan.OutstandingPrincipal-principalPortion)*100) / 100
-	if outstandingAfter < 0 {
-		outstandingAfter = 0
-	}
-
-	entry := models.EMIEntry{
-		EMIID:            uuid.New().String(),
-		Month:            req.Month,
-		DueDate:          paidDate,
-		EMIAmount:        loan.EMIAmount,
-		PrincipalPortion: principalPortion,
-		InterestPortion:  interestPortion,
-		OutstandingAfter: outstandingAfter,
-		Paid:             true,
-		PaidDate:         &paidDate,
-	}
-
-	loan.EMIsPaid = append(loan.EMIsPaid, entry)
-	loan.OutstandingPrincipal = outstandingAfter
-	loan.TotalPrincipalPaid += principalPortion
-	loan.TotalInterestPaid += interestPortion
-	loan.TotalAmountPaid += loan.EMIAmount
-
-	// Recalculate remaining tenure
-	if loan.OutstandingPrincipal > 0 && loan.EMIAmount > 0 {
-		loan.RemainingTenureMonths = calculateRemainingTenure(loan.OutstandingPrincipal, loan.InterestRate, loan.EMIAmount)
-	} else {
-		loan.RemainingTenureMonths = 0
-		loan.Status = models.LoanClosed
-	}
-
+	replayHomeLoan(loan, s.now())
 	if err := s.repo.Update(ctx, loan); err != nil {
 		return nil, err
 	}
@@ -210,91 +167,127 @@ func (s *HomeLoanService) RecordEMIPayment(ctx context.Context, id string, req m
 	return loan, nil
 }
 
-// AddPrepayment adds a lump-sum prepayment, reducing outstanding principal
+// RecordEMIPayment records a paid EMI for a month (back-dated entries are fine).
+func (s *HomeLoanService) RecordEMIPayment(ctx context.Context, id string, req models.HomeLoanEMIRequest) (*models.HomeLoan, error) {
+	entry, err := newHomeLoanEMIEntry(req)
+	if err != nil {
+		return nil, err
+	}
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		loan.EMIsPaid = append(loan.EMIsPaid, entry)
+		return nil
+	})
+}
+
+func (s *HomeLoanService) UpdateEMI(ctx context.Context, id, emiID string, req models.HomeLoanEMIRequest) (*models.HomeLoan, error) {
+	entry, err := newHomeLoanEMIEntry(req)
+	if err != nil {
+		return nil, err
+	}
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.EMIsPaid {
+			if loan.EMIsPaid[i].EMIID == emiID {
+				entry.EMIID = emiID
+				loan.EMIsPaid[i] = entry
+				return nil
+			}
+		}
+		return notFoundf("EMI %q", emiID)
+	})
+}
+
+func (s *HomeLoanService) DeleteEMI(ctx context.Context, id, emiID string) (*models.HomeLoan, error) {
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.EMIsPaid {
+			if loan.EMIsPaid[i].EMIID == emiID {
+				loan.EMIsPaid = append(loan.EMIsPaid[:i], loan.EMIsPaid[i+1:]...)
+				return nil
+			}
+		}
+		return notFoundf("EMI %q", emiID)
+	})
+}
+
+// AddPrepayment adds a lump-sum prepayment; the EMI stays the same and the tenure shrinks.
 func (s *HomeLoanService) AddPrepayment(ctx context.Context, id string, req models.AddPrepaymentRequest) (*models.HomeLoan, error) {
-	objID, err := parseObjectID(id)
+	prepay, err := newPrepayment(req)
 	if err != nil {
 		return nil, err
 	}
-	loan, err := s.repo.GetByID(ctx, objID)
-	if err != nil {
-		return nil, err
-	}
-
-	prepayDate, err := parseDate(req.Date)
-	if err != nil {
-		return nil, err
-	}
-
-	prepay := models.Prepayment{
-		PrepaymentID: uuid.New().String(),
-		Date:         prepayDate,
-		Amount:       req.Amount,
-		Type:         req.Type,
-		Notes:        req.Notes,
-	}
-
-	loan.OutstandingPrincipal -= req.Amount
-	if loan.OutstandingPrincipal < 0 {
-		loan.OutstandingPrincipal = 0
-	}
-	loan.TotalPrepayments += req.Amount
-	loan.TotalAmountPaid += req.Amount
-	loan.TotalPrincipalPaid += req.Amount
-
-	if req.Type == models.PrepaymentForeclosure || loan.OutstandingPrincipal == 0 {
-		loan.Status = models.LoanForeclosed
-		loan.RemainingTenureMonths = 0
-	} else {
-		// Keep EMI same, reduce tenure
-		loan.RemainingTenureMonths = calculateRemainingTenure(loan.OutstandingPrincipal, loan.InterestRate, loan.EMIAmount)
-		prepay.NewTenure = loan.RemainingTenureMonths
-	}
-
-	loan.Prepayments = append(loan.Prepayments, prepay)
-
-	if err := s.repo.Update(ctx, loan); err != nil {
-		return nil, err
-	}
-	s.computeDerived(loan)
-	return loan, nil
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		loan.Prepayments = append(loan.Prepayments, prepay)
+		return nil
+	})
 }
 
-// ChangeRate records a rate change for floating-rate loans
+func (s *HomeLoanService) UpdatePrepayment(ctx context.Context, id, prepaymentID string, req models.AddPrepaymentRequest) (*models.HomeLoan, error) {
+	prepay, err := newPrepayment(req)
+	if err != nil {
+		return nil, err
+	}
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.Prepayments {
+			if loan.Prepayments[i].PrepaymentID == prepaymentID {
+				prepay.PrepaymentID = prepaymentID
+				loan.Prepayments[i] = prepay
+				return nil
+			}
+		}
+		return notFoundf("prepayment %q", prepaymentID)
+	})
+}
+
+func (s *HomeLoanService) DeletePrepayment(ctx context.Context, id, prepaymentID string) (*models.HomeLoan, error) {
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.Prepayments {
+			if loan.Prepayments[i].PrepaymentID == prepaymentID {
+				loan.Prepayments = append(loan.Prepayments[:i], loan.Prepayments[i+1:]...)
+				return nil
+			}
+		}
+		return notFoundf("prepayment %q", prepaymentID)
+	})
+}
+
+// ChangeRate records a floating-rate change from its effective date.
 func (s *HomeLoanService) ChangeRate(ctx context.Context, id string, req models.ChangeRateRequest) (*models.HomeLoan, error) {
-	objID, err := parseObjectID(id)
+	entry, err := newRateChange(req)
 	if err != nil {
 		return nil, err
 	}
-	loan, err := s.repo.GetByID(ctx, objID)
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		loan.RateChangeHistory = append(loan.RateChangeHistory, entry)
+		return nil
+	})
+}
+
+func (s *HomeLoanService) UpdateRateChange(ctx context.Context, id, rateChangeID string, req models.ChangeRateRequest) (*models.HomeLoan, error) {
+	entry, err := newRateChange(req)
 	if err != nil {
 		return nil, err
 	}
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.RateChangeHistory {
+			if loan.RateChangeHistory[i].RateChangeID == rateChangeID {
+				entry.RateChangeID = rateChangeID
+				loan.RateChangeHistory[i] = entry
+				return nil
+			}
+		}
+		return notFoundf("rate change %q", rateChangeID)
+	})
+}
 
-	effectiveDate, err := parseDate(req.EffectiveDate)
-	if err != nil {
-		return nil, err
-	}
-
-	oldRate := loan.InterestRate
-	newEMI := calculateEMI(loan.OutstandingPrincipal, req.NewRate, loan.RemainingTenureMonths)
-
-	entry := models.RateChangeEntry{
-		EffectiveDate: effectiveDate,
-		OldRate:       oldRate,
-		NewRate:       req.NewRate,
-		NewEMI:        newEMI,
-	}
-
-	loan.RateChangeHistory = append(loan.RateChangeHistory, entry)
-	loan.InterestRate = req.NewRate
-	loan.EMIAmount = newEMI
-
-	if err := s.repo.Update(ctx, loan); err != nil {
-		return nil, err
-	}
-	s.computeDerived(loan)
-	return loan, nil
+func (s *HomeLoanService) DeleteRateChange(ctx context.Context, id, rateChangeID string) (*models.HomeLoan, error) {
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.RateChangeHistory {
+			if loan.RateChangeHistory[i].RateChangeID == rateChangeID {
+				loan.RateChangeHistory = append(loan.RateChangeHistory[:i], loan.RateChangeHistory[i+1:]...)
+				return nil
+			}
+		}
+		return notFoundf("rate change %q", rateChangeID)
+	})
 }
 
 // GetAmortizationSchedule generates the remaining amortization schedule
@@ -313,8 +306,8 @@ func (s *HomeLoanService) GetAmortizationSchedule(ctx context.Context, id string
 
 // computeDerived calculates FY tax benefits (not stored)
 func (s *HomeLoanService) computeDerived(loan *models.HomeLoan) {
-	now := time.Now()
-	fyStart := getCurrentFYStart(now)
+	ensureHomeLoanIDs(loan)
+	fyStart := getCurrentFYStart(s.now())
 
 	interestThisFY := 0.0
 	principalThisFY := 0.0
@@ -338,74 +331,45 @@ func (s *HomeLoanService) computeDerived(loan *models.HomeLoan) {
 	loan.PreEMIPaidThisFY = math.Round(preEMIThisFY*100) / 100
 }
 
-// AddDisbursement adds a new tranche disbursement for under-construction loans
+// AddDisbursement adds a tranche; its pro-rata pre-EMI and the new EMI come from the replay.
 func (s *HomeLoanService) AddDisbursement(ctx context.Context, id string, req models.AddDisbursementRequest) (*models.HomeLoan, error) {
-	objID, err := parseObjectID(id)
+	entry, err := newDisbursement(req)
 	if err != nil {
 		return nil, err
 	}
-	loan, err := s.repo.GetByID(ctx, objID)
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		seedFirstTranche(loan)
+		loan.Disbursements = append(loan.Disbursements, entry)
+		return nil
+	})
+}
+
+func (s *HomeLoanService) UpdateDisbursement(ctx context.Context, id, disbursementID string, req models.AddDisbursementRequest) (*models.HomeLoan, error) {
+	entry, err := newDisbursement(req)
 	if err != nil {
 		return nil, err
 	}
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		for i := range loan.Disbursements {
+			if d := &loan.Disbursements[i]; d.DisbursementID == disbursementID {
+				d.Date, d.Amount, d.Notes, d.PreEMIOverride = entry.Date, entry.Amount, entry.Notes, entry.PreEMIOverride
+				return nil
+			}
+		}
+		return notFoundf("disbursement %q", disbursementID)
+	})
+}
 
-	disbDate, err := parseDate(req.Date)
-	if err != nil {
-		return nil, err
-	}
-
-	tranche := len(loan.Disbursements) + 1
-
-	entry := models.DisbursementEntry{
-		DisbursementID: uuid.New().String(),
-		Date:           disbDate,
-		Amount:         req.Amount,
-		Tranche:        tranche,
-		Notes:          req.Notes,
-	}
-
-	loan.Disbursements = append(loan.Disbursements, entry)
-	loan.DisbursedAmount += req.Amount
-	loan.OutstandingPrincipal += req.Amount
-
-	// Auto-calculate pro-rata pre-EMI: interest on new tranche for remaining days of the month
-	daysInMonth := time.Date(disbDate.Year(), disbDate.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	remainingDays := daysInMonth - disbDate.Day() + 1 // include disbursement day
-	dailyRate := loan.InterestRate / 100.0 / 365.0
-	preEMIAmount := math.Round(req.Amount*dailyRate*float64(remainingDays)*100) / 100
-
-	// Store pre-EMI on the disbursement entry
-	entry.PreEMIAmount = preEMIAmount
-	entry.PreEMIDays = remainingDays
-	entry.DaysInMonth = daysInMonth
-	loan.Disbursements[len(loan.Disbursements)-1] = entry
-
-	// Also create a PreEMIEntry for tracking
-	preEmiEntry := models.PreEMIEntry{
-		PreEMIID:        uuid.New().String(),
-		Month:           disbDate.Format("2006-01"),
-		DisbursedAtTime: loan.DisbursedAmount,
-		TrancheAmount:   req.Amount,
-		InterestRate:    loan.InterestRate,
-		InterestAmount:  preEMIAmount,
-		DaysCharged:     remainingDays,
-		DaysInMonth:     daysInMonth,
-		Paid:            true,
-		PaidDate:        &disbDate,
-	}
-	loan.PreEMIsPaid = append(loan.PreEMIsPaid, preEmiEntry)
-	loan.TotalPreEMIPaid += preEMIAmount
-	loan.TotalInterestPaid += preEMIAmount
-	loan.TotalAmountPaid += preEMIAmount
-
-	// Recalculate EMI based on new outstanding principal (effective next month)
-	loan.EMIAmount = calculateEMI(loan.OutstandingPrincipal, loan.InterestRate, loan.RemainingTenureMonths)
-
-	if err := s.repo.Update(ctx, loan); err != nil {
-		return nil, err
-	}
-	s.computeDerived(loan)
-	return loan, nil
+func (s *HomeLoanService) DeleteDisbursement(ctx context.Context, id, disbursementID string) (*models.HomeLoan, error) {
+	return s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		if err := removeDisbursement(loan, disbursementID); err != nil {
+			return err
+		}
+		if len(loan.Disbursements) == 0 {
+			return invalidf("a loan needs at least one disbursement; delete the loan instead")
+		}
+		return nil
+	})
 }
 
 // MarkConstructionComplete transitions from under-construction to regular loan
@@ -428,216 +392,275 @@ func (s *HomeLoanService) MarkConstructionComplete(ctx context.Context, id strin
 	return loan, nil
 }
 
-// Recalculate replays all transactions chronologically, recalculating EMIs and pre-EMIs
-// with the correct interest rate at each point. Use after recording a rate change retroactively.
+// Recalculate replays all transactions chronologically. Every change already does this;
+// it remains for loans saved before replay-on-change existed.
 func (s *HomeLoanService) Recalculate(ctx context.Context, id string) (*models.HomeLoan, error) {
-	objID, err := parseObjectID(id)
+	return s.mutate(ctx, id, func(*models.HomeLoan) error { return nil })
+}
+
+// ImportStatement merges rows parsed from a bank statement into the loan, skipping
+// entries that are already recorded, then replays once.
+func (s *HomeLoanService) ImportStatement(ctx context.Context, id string, req models.ImportStatementRequest) (*models.HomeLoan, models.ImportStatementSummary, error) {
+	var summary models.ImportStatementSummary
+	loan, err := s.mutate(ctx, id, func(loan *models.HomeLoan) error {
+		var err error
+		summary, err = applyStatementImport(loan, req)
+		return err
+	})
 	if err != nil {
-		return nil, err
+		return nil, models.ImportStatementSummary{}, err
 	}
-	loan, err := s.repo.GetByID(ctx, objID)
+	return loan, summary, nil
+}
+
+func applyStatementImport(loan *models.HomeLoan, req models.ImportStatementRequest) (models.ImportStatementSummary, error) {
+	var summary models.ImportStatementSummary
+	hadTranches := len(loan.Disbursements) > 0
+
+	for _, emiID := range req.DeleteEMIIDs {
+		for i := range loan.EMIsPaid {
+			if loan.EMIsPaid[i].EMIID == emiID {
+				loan.EMIsPaid = append(loan.EMIsPaid[:i], loan.EMIsPaid[i+1:]...)
+				summary.Deleted++
+				break
+			}
+		}
+	}
+	for _, disbID := range req.DeleteDisbursementIDs {
+		if err := removeDisbursement(loan, disbID); err != nil {
+			return summary, err
+		}
+		summary.Deleted++
+	}
+
+	for _, u := range req.DisbursementUpdates {
+		d := findDisbursement(loan, u.DisbursementID)
+		if d == nil {
+			return summary, notFoundf("disbursement %q", u.DisbursementID)
+		}
+		if u.Amount <= 0 {
+			return summary, invalidf("disbursement amount must be positive")
+		}
+		if math.Abs(d.Amount-u.Amount) >= 0.01 {
+			d.Amount = u.Amount
+			summary.DisbursementsUpdated++
+		}
+	}
+
+	for _, r := range req.Disbursements {
+		entry, err := newDisbursement(r)
+		if err != nil {
+			return summary, err
+		}
+		if hasDisbursement(loan, entry) {
+			summary.DisbursementsSkipped++
+			continue
+		}
+		seedFirstTranche(loan)
+		loan.Disbursements = append(loan.Disbursements, entry)
+		summary.DisbursementsAdded++
+	}
+	if hadTranches && len(loan.Disbursements) == 0 {
+		return summary, invalidf("a loan needs at least one disbursement")
+	}
+
+	for _, p := range req.PreEMIs {
+		d := findDisbursement(loan, p.DisbursementID)
+		if d == nil {
+			return summary, notFoundf("disbursement %q", p.DisbursementID)
+		}
+		if p.Amount <= 0 {
+			return summary, invalidf("pre-EMI amount must be positive")
+		}
+		changed := math.Abs(d.PreEMIOverride-p.Amount) >= 0.01
+		d.PreEMIOverride = p.Amount
+		if strings.TrimSpace(p.PaidDate) != "" {
+			paid, err := parseDate(p.PaidDate)
+			if err != nil {
+				return summary, err
+			}
+			changed = changed || d.PreEMIPaidDate == nil || !sameDay(*d.PreEMIPaidDate, paid)
+			d.PreEMIPaidDate = &paid
+		}
+		if changed {
+			summary.PreEMIsApplied++
+		}
+	}
+
+	for _, r := range req.EMIs {
+		entry, err := newHomeLoanEMIEntry(r)
+		if err != nil {
+			return summary, err
+		}
+		existing := findEMIByMonth(loan, entry.Month)
+		if existing == nil {
+			loan.EMIsPaid = append(loan.EMIsPaid, entry)
+			summary.EMIsAdded++
+			continue
+		}
+		samePaidDate := existing.PaidDate != nil && sameDay(*existing.PaidDate, *entry.PaidDate)
+		sameAmount := entry.AmountOverride == 0 || math.Abs(existing.EMIAmount-entry.AmountOverride) < 0.5
+		if samePaidDate && sameAmount {
+			summary.EMIsSkipped++
+		} else {
+			summary.EMIsUpdated++
+		}
+		if entry.AmountOverride > 0 {
+			existing.AmountOverride = entry.AmountOverride
+		}
+		existing.PaidDate, existing.DueDate = entry.PaidDate, entry.DueDate
+	}
+
+	for _, r := range req.Prepayments {
+		prepay, err := newPrepayment(r)
+		if err != nil {
+			return summary, err
+		}
+		if hasPrepayment(loan, prepay) {
+			summary.PrepaymentsSkipped++
+			continue
+		}
+		loan.Prepayments = append(loan.Prepayments, prepay)
+		summary.PrepaymentsAdded++
+	}
+	return summary, nil
+}
+
+func newHomeLoanEMIEntry(req models.HomeLoanEMIRequest) (models.EMIEntry, error) {
+	month := strings.TrimSpace(req.Month)
+	if _, err := time.Parse("2006-01", month); err != nil {
+		return models.EMIEntry{}, invalidf("month must look like 2026-04, got %q", req.Month)
+	}
+	paidDate, err := parseDate(req.PaidDate)
 	if err != nil {
-		return nil, err
+		return models.EMIEntry{}, err
 	}
-
-	// Determine initial interest rate (before any rate changes)
-	initialRate := loan.InterestRate
-	if len(loan.RateChangeHistory) > 0 {
-		sort.Slice(loan.RateChangeHistory, func(i, j int) bool {
-			return loan.RateChangeHistory[i].EffectiveDate.Before(loan.RateChangeHistory[j].EffectiveDate)
-		})
-		initialRate = loan.RateChangeHistory[0].OldRate
+	if req.Amount < 0 {
+		return models.EMIEntry{}, invalidf("EMI amount cannot be negative")
 	}
+	return models.EMIEntry{
+		EMIID:          uuid.New().String(),
+		Month:          month,
+		DueDate:        paidDate,
+		AmountOverride: round2(req.Amount),
+		Paid:           true,
+		PaidDate:       &paidDate,
+	}, nil
+}
 
-	// Sort EMIs by paid date
-	sort.Slice(loan.EMIsPaid, func(i, j int) bool {
-		di, dj := loan.EMIsPaid[i].DueDate, loan.EMIsPaid[j].DueDate
-		if loan.EMIsPaid[i].PaidDate != nil {
-			di = *loan.EMIsPaid[i].PaidDate
-		}
-		if loan.EMIsPaid[j].PaidDate != nil {
-			dj = *loan.EMIsPaid[j].PaidDate
-		}
-		return di.Before(dj)
-	})
-
-	// Sort disbursements and prepayments by date
-	sort.Slice(loan.Disbursements, func(i, j int) bool {
-		return loan.Disbursements[i].Date.Before(loan.Disbursements[j].Date)
-	})
-	sort.Slice(loan.Prepayments, func(i, j int) bool {
-		return loan.Prepayments[i].Date.Before(loan.Prepayments[j].Date)
-	})
-
-	// Build chronological event list
-	// Priority on same day: disbursement(0) > emi(1) > prepayment(2) > rate_change(3)
-	// Rate change on same day as EMI means EMI uses old rate; new rate applies next month
-	type replayEvent struct {
-		date     time.Time
-		priority int // lower = processed first on same day
-		index    int
+func newPrepayment(req models.AddPrepaymentRequest) (models.Prepayment, error) {
+	date, err := parseDate(req.Date)
+	if err != nil {
+		return models.Prepayment{}, err
 	}
-	var events []replayEvent
-
-	for i, d := range loan.Disbursements {
-		events = append(events, replayEvent{date: d.Date, priority: 0, index: i})
+	if req.Amount <= 0 {
+		return models.Prepayment{}, invalidf("prepayment amount must be positive")
 	}
-	for i, e := range loan.EMIsPaid {
-		d := e.DueDate
-		if e.PaidDate != nil {
-			d = *e.PaidDate
-		}
-		events = append(events, replayEvent{date: d, priority: 1, index: 1000 + i}) // offset to distinguish
+	if req.Type != models.PrepaymentPartPayment && req.Type != models.PrepaymentForeclosure {
+		return models.Prepayment{}, invalidf("unknown prepayment type %q", req.Type)
 	}
-	for i, p := range loan.Prepayments {
-		events = append(events, replayEvent{date: p.Date, priority: 2, index: 2000 + i})
+	return models.Prepayment{
+		PrepaymentID: uuid.New().String(),
+		Date:         date,
+		Amount:       req.Amount,
+		Type:         req.Type,
+		Notes:        req.Notes,
+	}, nil
+}
+
+func newRateChange(req models.ChangeRateRequest) (models.RateChangeEntry, error) {
+	date, err := parseDate(req.EffectiveDate)
+	if err != nil {
+		return models.RateChangeEntry{}, err
 	}
-	for i, r := range loan.RateChangeHistory {
-		events = append(events, replayEvent{date: r.EffectiveDate, priority: 3, index: 3000 + i})
+	if req.NewRate <= 0 || req.NewRate > 50 {
+		return models.RateChangeEntry{}, invalidf("interest rate must be between 0 and 50%%")
 	}
+	return models.RateChangeEntry{RateChangeID: uuid.New().String(), EffectiveDate: date, NewRate: req.NewRate}, nil
+}
 
-	sort.Slice(events, func(i, j int) bool {
-		if events[i].date.Equal(events[j].date) {
-			return events[i].priority < events[j].priority
-		}
-		return events[i].date.Before(events[j].date)
-	})
-
-	// Replay state
-	isUC := len(loan.Disbursements) > 0
-	currentRate := initialRate
-	outstanding := 0.0
-	disbursedAmount := 0.0
-	if !isUC {
-		outstanding = loan.DisbursedAmount
-		disbursedAmount = loan.DisbursedAmount
+func newDisbursement(req models.AddDisbursementRequest) (models.DisbursementEntry, error) {
+	date, err := parseDate(req.Date)
+	if err != nil {
+		return models.DisbursementEntry{}, err
 	}
-	remainingTenure := loan.TenureMonths
-	currentEMI := calculateEMI(outstanding, currentRate, remainingTenure)
+	if req.Amount <= 0 {
+		return models.DisbursementEntry{}, invalidf("disbursement amount must be positive")
+	}
+	if req.PreEMIAmount < 0 {
+		return models.DisbursementEntry{}, invalidf("pre-EMI amount cannot be negative")
+	}
+	return models.DisbursementEntry{
+		DisbursementID: uuid.New().String(),
+		Date:           date,
+		Amount:         req.Amount,
+		PreEMIOverride: round2(req.PreEMIAmount),
+		Notes:          req.Notes,
+	}, nil
+}
 
-	// Reset totals
-	totalPrincipalPaid := 0.0
-	totalInterestPaid := 0.0
-	totalAmountPaid := 0.0
-	totalPrepayments := 0.0
-	totalPreEMIPaid := 0.0
+// seedFirstTranche turns a loan that doesn't track tranches into one that does, so adding a
+// tranche keeps the original disbursement in the replay.
+func seedFirstTranche(loan *models.HomeLoan) {
+	if len(loan.Disbursements) > 0 || loan.DisbursedAmount <= 0 {
+		return
+	}
+	loan.Disbursements = []models.DisbursementEntry{{
+		DisbursementID: uuid.New().String(),
+		Date:           loan.DisbursementDate,
+		Amount:         loan.DisbursedAmount,
+		Notes:          "Initial disbursement",
+	}}
+}
 
-	// Clear pre-EMIs (regenerated from disbursements)
-	loan.PreEMIsPaid = []models.PreEMIEntry{}
-
-	for _, ev := range events {
-		switch {
-		case ev.priority == 0: // disbursement
-			idx := ev.index
-			d := &loan.Disbursements[idx]
-			outstanding += d.Amount
-			disbursedAmount += d.Amount
-
-			// Pre-EMI for non-first tranches
-			if d.Tranche > 1 {
-				daysInMonth := time.Date(d.Date.Year(), d.Date.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-				remainingDays := daysInMonth - d.Date.Day() + 1
-				dailyRate := currentRate / 100.0 / 365.0
-				preEMIAmount := math.Round(d.Amount*dailyRate*float64(remainingDays)*100) / 100
-
-				d.PreEMIAmount = preEMIAmount
-				d.PreEMIDays = remainingDays
-				d.DaysInMonth = daysInMonth
-
-				paidDate := d.Date
-				loan.PreEMIsPaid = append(loan.PreEMIsPaid, models.PreEMIEntry{
-					PreEMIID:        uuid.New().String(),
-					Month:           d.Date.Format("2006-01"),
-					DisbursedAtTime: disbursedAmount,
-					TrancheAmount:   d.Amount,
-					InterestRate:    currentRate,
-					InterestAmount:  preEMIAmount,
-					DaysCharged:     remainingDays,
-					DaysInMonth:     daysInMonth,
-					Paid:            true,
-					PaidDate:        &paidDate,
-				})
-				totalPreEMIPaid += preEMIAmount
-				totalInterestPaid += preEMIAmount
-				totalAmountPaid += preEMIAmount
-			}
-
-			currentEMI = calculateEMI(outstanding, currentRate, remainingTenure)
-
-		case ev.priority == 1: // emi
-			idx := ev.index - 1000
-			e := &loan.EMIsPaid[idx]
-
-			monthlyRate := currentRate / 100 / 12
-			interestPortion := math.Round(outstanding*monthlyRate*100) / 100
-			principalPortion := math.Round((currentEMI-interestPortion)*100) / 100
-			outstandingAfter := math.Round((outstanding-principalPortion)*100) / 100
-			if outstandingAfter < 0 {
-				outstandingAfter = 0
-			}
-
-			e.EMIAmount = currentEMI
-			e.InterestPortion = interestPortion
-			e.PrincipalPortion = principalPortion
-			e.OutstandingAfter = outstandingAfter
-
-			outstanding = outstandingAfter
-			totalPrincipalPaid += principalPortion
-			totalInterestPaid += interestPortion
-			totalAmountPaid += currentEMI
-			remainingTenure--
-
-		case ev.priority == 2: // prepayment
-			idx := ev.index - 2000
-			p := &loan.Prepayments[idx]
-			outstanding -= p.Amount
-			if outstanding < 0 {
-				outstanding = 0
-			}
-			totalPrepayments += p.Amount
-			totalAmountPaid += p.Amount
-			totalPrincipalPaid += p.Amount
-
-			if outstanding > 0 && currentEMI > 0 {
-				remainingTenure = calculateRemainingTenure(outstanding, currentRate, currentEMI)
-				p.NewTenure = remainingTenure
-			}
-
-		case ev.priority == 3: // rate_change
-			idx := ev.index - 3000
-			rc := &loan.RateChangeHistory[idx]
-			rc.OldRate = currentRate
-			currentRate = rc.NewRate
-			currentEMI = calculateEMI(outstanding, currentRate, remainingTenure)
-			rc.NewEMI = currentEMI
+func findDisbursement(loan *models.HomeLoan, id string) *models.DisbursementEntry {
+	for i := range loan.Disbursements {
+		if loan.Disbursements[i].DisbursementID == id {
+			return &loan.Disbursements[i]
 		}
 	}
+	return nil
+}
 
-	// Update loan state
-	loan.InterestRate = currentRate
-	loan.EMIAmount = currentEMI
-	loan.OutstandingPrincipal = outstanding
-	loan.DisbursedAmount = disbursedAmount
-	loan.TotalPrincipalPaid = totalPrincipalPaid
-	loan.TotalInterestPaid = totalInterestPaid
-	loan.TotalAmountPaid = totalAmountPaid
-	loan.TotalPrepayments = totalPrepayments
-	loan.TotalPreEMIPaid = totalPreEMIPaid
-
-	if outstanding > 0 && currentEMI > 0 {
-		loan.RemainingTenureMonths = calculateRemainingTenure(outstanding, currentRate, currentEMI)
-	} else {
-		loan.RemainingTenureMonths = 0
-		if outstanding <= 0 {
-			loan.Status = models.LoanClosed
+func removeDisbursement(loan *models.HomeLoan, id string) error {
+	for i := range loan.Disbursements {
+		if loan.Disbursements[i].DisbursementID == id {
+			loan.Disbursements = append(loan.Disbursements[:i], loan.Disbursements[i+1:]...)
+			return nil
 		}
 	}
+	return notFoundf("disbursement %q", id)
+}
 
-	if err := s.repo.Update(ctx, loan); err != nil {
-		return nil, err
+func hasDisbursement(loan *models.HomeLoan, d models.DisbursementEntry) bool {
+	for _, existing := range loan.Disbursements {
+		if sameDay(existing.Date, d.Date) && math.Abs(existing.Amount-d.Amount) < 1 {
+			return true
+		}
 	}
-	s.computeDerived(loan)
-	return loan, nil
+	return false
+}
+
+func hasPrepayment(loan *models.HomeLoan, p models.Prepayment) bool {
+	for _, existing := range loan.Prepayments {
+		if sameDay(existing.Date, p.Date) && math.Abs(existing.Amount-p.Amount) < 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func findEMIByMonth(loan *models.HomeLoan, month string) *models.EMIEntry {
+	for i := range loan.EMIsPaid {
+		if loan.EMIsPaid[i].Month == month {
+			return &loan.EMIsPaid[i]
+		}
+	}
+	return nil
+}
+
+func sameDay(a, b time.Time) bool {
+	return a.Format("2006-01-02") == b.Format("2006-01-02")
 }
 
 // calculateEMI computes EMI using standard formula: P * r * (1+r)^n / ((1+r)^n - 1)

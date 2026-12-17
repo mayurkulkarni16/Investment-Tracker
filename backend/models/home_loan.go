@@ -29,10 +29,12 @@ const (
 )
 
 type RateChangeEntry struct {
+	RateChangeID  string    `json:"rate_change_id,omitempty" bson:"rate_change_id,omitempty"`
 	EffectiveDate time.Time `json:"effective_date" bson:"effective_date"`
 	OldRate       float64   `json:"old_rate" bson:"old_rate"`
 	NewRate       float64   `json:"new_rate" bson:"new_rate"`
 	NewEMI        float64   `json:"new_emi" bson:"new_emi"`
+	NewTenure     int       `json:"new_tenure,omitempty" bson:"new_tenure,omitempty"`
 }
 
 type DisbursementEntry struct {
@@ -43,11 +45,15 @@ type DisbursementEntry struct {
 	PreEMIAmount   float64   `json:"pre_emi_amount" bson:"pre_emi_amount"` // pro-rata interest for remaining days
 	PreEMIDays     int       `json:"pre_emi_days" bson:"pre_emi_days"`
 	DaysInMonth    int       `json:"days_in_month" bson:"days_in_month"`
-	Notes          string    `json:"notes" bson:"notes"`
+	// PreEMIOverride is the pre-EMI the bank actually charged (e.g. from a statement); 0 = auto-calculate.
+	PreEMIOverride float64    `json:"pre_emi_override,omitempty" bson:"pre_emi_override,omitempty"`
+	PreEMIPaidDate *time.Time `json:"pre_emi_paid_date,omitempty" bson:"pre_emi_paid_date,omitempty"`
+	Notes          string     `json:"notes" bson:"notes"`
 }
 
 type PreEMIEntry struct {
 	PreEMIID        string     `json:"pre_emi_id" bson:"pre_emi_id"`
+	DisbursementID  string     `json:"disbursement_id,omitempty" bson:"disbursement_id,omitempty"`
 	Month           string     `json:"month" bson:"month"` // "2026-04"
 	DisbursedAtTime float64    `json:"disbursed_at_time" bson:"disbursed_at_time"`
 	TrancheAmount   float64    `json:"tranche_amount" bson:"tranche_amount"` // amount of the new tranche
@@ -60,15 +66,17 @@ type PreEMIEntry struct {
 }
 
 type EMIEntry struct {
-	EMIID            string     `json:"emi_id" bson:"emi_id"`
-	Month            string     `json:"month" bson:"month"` // "2026-04"
-	DueDate          time.Time  `json:"due_date" bson:"due_date"`
-	EMIAmount        float64    `json:"emi_amount" bson:"emi_amount"`
-	PrincipalPortion float64    `json:"principal_portion" bson:"principal_portion"`
-	InterestPortion  float64    `json:"interest_portion" bson:"interest_portion"`
-	OutstandingAfter float64    `json:"outstanding_after" bson:"outstanding_after"`
-	Paid             bool       `json:"paid" bson:"paid"`
-	PaidDate         *time.Time `json:"paid_date,omitempty" bson:"paid_date,omitempty"`
+	EMIID            string    `json:"emi_id" bson:"emi_id"`
+	Month            string    `json:"month" bson:"month"` // "2026-04"
+	DueDate          time.Time `json:"due_date" bson:"due_date"`
+	EMIAmount        float64   `json:"emi_amount" bson:"emi_amount"`
+	PrincipalPortion float64   `json:"principal_portion" bson:"principal_portion"`
+	InterestPortion  float64   `json:"interest_portion" bson:"interest_portion"`
+	OutstandingAfter float64   `json:"outstanding_after" bson:"outstanding_after"`
+	// AmountOverride is the EMI the bank actually charged (home loans only); 0 = use the calculated EMI.
+	AmountOverride float64    `json:"amount_override,omitempty" bson:"amount_override,omitempty"`
+	Paid           bool       `json:"paid" bson:"paid"`
+	PaidDate       *time.Time `json:"paid_date,omitempty" bson:"paid_date,omitempty"`
 }
 
 type Prepayment struct {
@@ -91,6 +99,7 @@ type HomeLoan struct {
 	SanctionedAmount      float64             `json:"sanctioned_amount" bson:"sanctioned_amount"`
 	DisbursedAmount       float64             `json:"disbursed_amount" bson:"disbursed_amount"`
 	InterestRate          float64             `json:"interest_rate" bson:"interest_rate"`
+	InitialInterestRate   float64             `json:"initial_interest_rate" bson:"initial_interest_rate"` // rate before any rate change
 	RateType              LoanRateType        `json:"rate_type" bson:"rate_type"`
 	TenureMonths          int                 `json:"tenure_months" bson:"tenure_months"`
 	EMIAmount             float64             `json:"emi_amount" bson:"emi_amount"`
@@ -153,6 +162,14 @@ type AddEMIPaymentRequest struct {
 	PaidDate string `json:"paid_date" binding:"required"`
 }
 
+// HomeLoanEMIRequest records or edits a home-loan EMI. Amount is the EMI the
+// bank actually charged; leave it 0 to use the calculated EMI.
+type HomeLoanEMIRequest struct {
+	Month    string  `json:"month" binding:"required"` // "2026-04"
+	PaidDate string  `json:"paid_date" binding:"required"`
+	Amount   float64 `json:"amount"`
+}
+
 type AddPrepaymentRequest struct {
 	Date   string         `json:"date" binding:"required"`
 	Amount float64        `json:"amount" binding:"required"`
@@ -166,9 +183,50 @@ type ChangeRateRequest struct {
 }
 
 type AddDisbursementRequest struct {
-	Date   string  `json:"date" binding:"required"`
-	Amount float64 `json:"amount" binding:"required"`
-	Notes  string  `json:"notes"`
+	Date         string  `json:"date" binding:"required"`
+	Amount       float64 `json:"amount" binding:"required"`
+	PreEMIAmount float64 `json:"pre_emi_amount"` // actual pre-EMI charged; 0 = auto-calculate
+	Notes        string  `json:"notes"`
+}
+
+// ImportStatementRequest merges rows parsed from a bank loan statement into a loan.
+type ImportStatementRequest struct {
+	EMIs                  []HomeLoanEMIRequest       `json:"emis"`
+	PreEMIs               []ImportPreEMIRow          `json:"pre_emis"`
+	Disbursements         []AddDisbursementRequest   `json:"disbursements"`
+	DisbursementUpdates   []ImportDisbursementUpdate `json:"disbursement_updates"`
+	Prepayments           []AddPrepaymentRequest     `json:"prepayments"`
+	DeleteEMIIDs          []string                   `json:"delete_emi_ids"`
+	DeleteDisbursementIDs []string                   `json:"delete_disbursement_ids"`
+}
+
+type ImportPreEMIRow struct {
+	DisbursementID string  `json:"disbursement_id"`
+	Amount         float64 `json:"amount"`
+	PaidDate       string  `json:"paid_date"`
+}
+
+type ImportDisbursementUpdate struct {
+	DisbursementID string  `json:"disbursement_id"`
+	Amount         float64 `json:"amount"`
+}
+
+type ImportStatementSummary struct {
+	EMIsAdded            int `json:"emis_added"`
+	EMIsUpdated          int `json:"emis_updated"`
+	EMIsSkipped          int `json:"emis_skipped"`
+	PreEMIsApplied       int `json:"pre_emis_applied"`
+	DisbursementsAdded   int `json:"disbursements_added"`
+	DisbursementsUpdated int `json:"disbursements_updated"`
+	DisbursementsSkipped int `json:"disbursements_skipped"`
+	PrepaymentsAdded     int `json:"prepayments_added"`
+	PrepaymentsSkipped   int `json:"prepayments_skipped"`
+	Deleted              int `json:"deleted"`
+}
+
+type ImportStatementResponse struct {
+	Loan    *HomeLoan              `json:"loan"`
+	Summary ImportStatementSummary `json:"summary"`
 }
 
 type MarkConstructionCompleteRequest struct {

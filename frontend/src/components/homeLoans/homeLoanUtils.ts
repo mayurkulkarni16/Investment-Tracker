@@ -1,11 +1,12 @@
 import type { FormEvent } from 'react';
-import type { AddDisbursementRequest, AddEMIPaymentRequest, AddPrepaymentRequest, ChangeRateRequest, CreateHomeLoanRequest, HomeLoan } from '../../types';
+import type { AddDisbursementRequest, AddPrepaymentRequest, ChangeRateRequest, CreateHomeLoanRequest, HomeLoan, HomeLoanEMIRequest } from '../../types';
 
 export interface FormModalProps<T> {
   form: T;
   setForm: (form: T) => void;
   onSubmit: (e: FormEvent) => void;
   onClose: () => void;
+  editing?: boolean;
 }
 
 export const emptyLoanForm = (): CreateHomeLoanRequest => ({
@@ -14,7 +15,7 @@ export const emptyLoanForm = (): CreateHomeLoanRequest => ({
   emi_start_date: '', disbursement_date: '', loan_purpose: 'purchase',
 });
 
-export const emptyEmiForm = (): AddEMIPaymentRequest => ({ month: '', paid_date: '' });
+export const emptyEmiForm = (): HomeLoanEMIRequest => ({ month: '', paid_date: '' });
 
 export const emptyPrepayForm = (): AddPrepaymentRequest => ({ date: '', amount: 0, type: 'part_payment' });
 

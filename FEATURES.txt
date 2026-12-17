@@ -106,12 +106,14 @@ HOUSEHOLD FINANCE & PLANNING
 
 3f. Home Loans
   - CRUD for home loans
-  - EMI payment recording
+  - EMI payment recording (back-dated entries use the balance and rate on their own date; optional actual EMI amount from the bank)
   - Lump-sum prepayment tracking
-  - Interest rate change recording (floating rate loans)
+  - Interest rate change recording (floating rate loans; EMI is kept and the tenure adjusts)
   - Full amortization schedule generation
   - Under-construction support (tranche disbursements, pre-EMI interest, mark construction complete)
-  - Recalculate after changes
+  - Edit or delete any EMI, tranche, prepayment or rate change
+  - Every change replays the loan's history in date order (Recalculate history remains for older loans)
+  - Bank statement import (PDF, optional password): merges EMIs and pre-EMIs, skips entries already recorded, flags tranche amounts that don't match
 
 3g. Personal Loans
   - CRUD for personal loans

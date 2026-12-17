@@ -215,12 +215,21 @@ func registerHomeLoanRoutes(api *gin.RouterGroup, c *container.Container) {
 		hl.PUT("/:id", c.HomeLoanHandler.Update)
 		hl.DELETE("/:id", c.HomeLoanHandler.Delete)
 		hl.POST("/:id/emi", c.HomeLoanHandler.RecordEMI)
+		hl.PUT("/:id/emi/:entryId", c.HomeLoanHandler.UpdateEMI)
+		hl.DELETE("/:id/emi/:entryId", c.HomeLoanHandler.DeleteEMI)
 		hl.POST("/:id/prepayment", c.HomeLoanHandler.AddPrepayment)
+		hl.PUT("/:id/prepayment/:entryId", c.HomeLoanHandler.UpdatePrepayment)
+		hl.DELETE("/:id/prepayment/:entryId", c.HomeLoanHandler.DeletePrepayment)
 		hl.POST("/:id/rate-change", c.HomeLoanHandler.ChangeRate)
+		hl.PUT("/:id/rate-change/:entryId", c.HomeLoanHandler.UpdateRateChange)
+		hl.DELETE("/:id/rate-change/:entryId", c.HomeLoanHandler.DeleteRateChange)
 		hl.GET("/:id/amortization", c.HomeLoanHandler.GetAmortization)
 		hl.POST("/:id/disbursement", c.HomeLoanHandler.AddDisbursement)
+		hl.PUT("/:id/disbursement/:entryId", c.HomeLoanHandler.UpdateDisbursement)
+		hl.DELETE("/:id/disbursement/:entryId", c.HomeLoanHandler.DeleteDisbursement)
 		hl.POST("/:id/mark-complete", c.HomeLoanHandler.MarkConstructionComplete)
 		hl.POST("/:id/recalculate", c.HomeLoanHandler.Recalculate)
+		hl.POST("/:id/import-statement", c.HomeLoanHandler.ImportStatement)
 	}
 }
 

@@ -1,8 +1,8 @@
-import { Pencil, RotateCcw, Trash2 } from 'lucide-react';
-import type { AmortizationEntry, HomeLoan } from '../../types';
+import { FileUp, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import type { AmortizationEntry, DisbursementEntry, HomeLoan } from '../../types';
 import { formatCurrency, formatDate } from '../../utils/format';
 import RowActions from '../RowActions';
-import LoanHistory from './LoanHistory';
+import LoanHistory, { type LoanHistoryActions } from './LoanHistory';
 import AmortizationSchedule from './AmortizationSchedule';
 
 interface HomeLoanCardProps {
@@ -20,13 +20,18 @@ interface HomeLoanCardProps {
   onToggleHistory: () => void;
   onEdit: (loan: HomeLoan) => void;
   onRecalculate: (id: string) => void;
+  onImportStatement: (loan: HomeLoan) => void;
+  onEditDisbursement: (loan: HomeLoan, disbursement: DisbursementEntry) => void;
+  onDeleteDisbursement: (loan: HomeLoan, disbursement: DisbursementEntry) => void;
+  historyActions: LoanHistoryActions;
   onDelete: (id: string) => void;
 }
 
 export default function HomeLoanCard({
   loan: l, isViewOnly, isHistoryOpen, isAmortOpen, amortization,
   onRecordEMI, onAddDisbursement, onMarkComplete, onPrepay, onChangeRate,
-  onToggleAmortization, onToggleHistory, onEdit, onRecalculate, onDelete,
+  onToggleAmortization, onToggleHistory, onEdit, onRecalculate, onImportStatement,
+  onEditDisbursement, onDeleteDisbursement, historyActions, onDelete,
 }: HomeLoanCardProps) {
   return (
     <div className="card p-5">
@@ -59,15 +64,23 @@ export default function HomeLoanCard({
         {l.total_pre_emi_paid > 0 && <div><div className="text-muted text-sm">Pre-EMI Paid</div><strong className="negative">{formatCurrency(l.total_pre_emi_paid)}</strong></div>}
       </div>
 
-      {/* Disbursement progress for under-construction */}
-      {l.is_under_construction && l.disbursements?.length > 0 && (
+      {/* Tranche disbursements (kept visible after construction completes so they stay editable) */}
+      {l.disbursements?.length > 0 && (
         <div className="mb-3 text-md" style={{ background: 'var(--warning-soft)', padding: '8px 12px', borderRadius: 6 }}>
           <strong>Disbursements ({l.disbursements.length} tranche{l.disbursements.length > 1 ? 's' : ''}):</strong>
           <div className="flex gap-3 mt-1 flex-wrap">
             {l.disbursements.map(d => (
-              <span className="text-sm" key={d.disbursement_id}>
-                T{d.tranche}: {formatCurrency(d.amount)} ({formatDate(d.date)})
-                {d.pre_emi_amount > 0 && <span className="text-warning"> — Pre-EMI: {formatCurrency(d.pre_emi_amount)} ({d.pre_emi_days}/{d.days_in_month} days)</span>}
+              <span className="text-sm flex items-center" key={d.disbursement_id}>
+                <span>
+                  T{d.tranche}: {formatCurrency(d.amount)} ({formatDate(d.date)})
+                  {d.pre_emi_amount > 0 && <span className="text-warning"> — Pre-EMI: {formatCurrency(d.pre_emi_amount)} ({d.pre_emi_days}/{d.days_in_month} days){!!d.pre_emi_override && ' (bank)'}</span>}
+                </span>
+                {!isViewOnly && (
+                  <RowActions label={`Actions for tranche ${d.tranche}`} actions={[
+                    { label: 'Edit tranche', icon: Pencil, onClick: () => onEditDisbursement(l, d) },
+                    { label: 'Delete tranche', icon: Trash2, onClick: () => onDeleteDisbursement(l, d), danger: true, hidden: l.disbursements.length < 2 },
+                  ]} />
+                )}
               </span>
             ))}
           </div>
@@ -113,6 +126,7 @@ export default function HomeLoanCard({
             label={`More actions for ${l.bank_name} loan`}
             actions={[
               { label: 'Edit loan', icon: Pencil, onClick: () => onEdit(l) },
+              { label: 'Import statement', icon: FileUp, onClick: () => onImportStatement(l) },
               { label: 'Recalculate history', icon: RotateCcw, onClick: () => onRecalculate(l.id) },
               { label: 'Delete loan', icon: Trash2, onClick: () => onDelete(l.id), danger: true },
             ]}
@@ -121,7 +135,7 @@ export default function HomeLoanCard({
       </div>
 
       {/* EMI + Prepayment History */}
-      {isHistoryOpen && <LoanHistory loan={l} />}
+      {isHistoryOpen && <LoanHistory loan={l} isViewOnly={isViewOnly} actions={historyActions} />}
 
       {/* Amortization Schedule */}
       {isAmortOpen && amortization && <AmortizationSchedule amortization={amortization} />}

@@ -20,7 +20,7 @@ export function AddHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModal
           </div>
           <div className="form-row">
             <div className="form-group"><label>Sanctioned Amount (₹)</label><input type="number" required value={form.sanctioned_amount || ''} onChange={e => setForm({ ...form, sanctioned_amount: parseFloat(e.target.value) })} /></div>
-            <div className="form-group"><label>Disbursed Amount (₹)</label><input type="number" required value={form.disbursed_amount || ''} onChange={e => setForm({ ...form, disbursed_amount: parseFloat(e.target.value) })} /></div>
+            <div className="form-group"><label>{form.is_under_construction ? 'First Tranche Amount (₹)' : 'Disbursed Amount (₹)'}</label><input type="number" required value={form.disbursed_amount || ''} onChange={e => setForm({ ...form, disbursed_amount: parseFloat(e.target.value) })} /></div>
           </div>
           <div className="form-row">
             <div className="form-group"><label>Interest Rate (%)</label><input type="number" step="0.01" required value={form.interest_rate || ''} onChange={e => setForm({ ...form, interest_rate: parseFloat(e.target.value) })} /></div>
@@ -33,7 +33,7 @@ export function AddHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModal
             <div className="form-group"><label>Tenure (months)</label><input type="number" required value={form.tenure_months || ''} onChange={e => setForm({ ...form, tenure_months: parseInt(e.target.value) })} /></div>
           </div>
           <div className="form-row">
-            <div className="form-group"><label>Disbursement Date</label><input type="date" required value={form.disbursement_date} onChange={e => setForm({ ...form, disbursement_date: e.target.value })} /></div>
+            <div className="form-group"><label>{form.is_under_construction ? 'First Disbursement Date' : 'Disbursement Date'}</label><input type="date" required value={form.disbursement_date} onChange={e => setForm({ ...form, disbursement_date: e.target.value })} /></div>
             <div className="form-group"><label>EMI Start Date</label><input type="date" required value={form.emi_start_date} onChange={e => setForm({ ...form, emi_start_date: e.target.value })} /></div>
           </div>
           <div className="form-row">
@@ -47,7 +47,7 @@ export function AddHomeLoanModal({ form, setForm, onSubmit, onClose }: FormModal
           <div className="form-group"><label>Co-Borrower</label><input value={form.co_borrower || ''} onChange={e => setForm({ ...form, co_borrower: e.target.value })} /></div>
           <div className="form-group flex items-center gap-2">
             <input type="checkbox" id="under-construction" checked={form.is_under_construction || false} onChange={e => setForm({ ...form, is_under_construction: e.target.checked })} />
-            <label className="m-0" htmlFor="under-construction">Under Construction (disbursements in tranches)</label>
+            <label className="m-0" htmlFor="under-construction">Under Construction (disbursements in tranches; add later tranches separately)</label>
           </div>
           <div className="form-group"><label>Notes</label><textarea value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value })} rows={2} /></div>
           <div className="modal-actions">

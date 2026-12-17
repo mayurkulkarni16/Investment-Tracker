@@ -881,10 +881,13 @@ When a principal repayment is marked as received:
 - Deterministic per-user seed (stable results across refreshes); memory is O(months × paths) regardless of holding count
 - Supports 1–30 year projection horizons
 
-### 7. Home Loan Under-Construction Support
-- Tracks tranche disbursements with pre-EMI interest calculation
-- Pre-EMI = daily interest on disbursed amount for remaining days in month
-- On `mark-complete`: switches from pre-EMI to full EMI mode, recalculates schedule
+### 7. Home Loan Replay & Under-Construction Support
+- Every change replays all EMIs, tranches, prepayments and rate changes in date order (`services/home_loan_replay.go`), so back-dated entries use the balance and rate on their own date
+- An EMI due in month M pays interest for month M-1 on tranches disbursed before M-1; a tranche's interest for the rest of its disbursement month is pre-EMI (daily interest at the rate in force)
+- When new tranches join the EMI base, the EMI is recalculated over the full sanctioned tenure and rounded up to the rupee; rate changes and prepayments keep the EMI and move the tenure
+- Actual amounts from the bank (EMI, pre-EMI) override the calculated ones; an EMI override carries forward until the next tranche changes the EMI
+- Statement import parses the PDF in the browser (`frontend/src/utils/loanStatementParser.ts`), previews new/duplicate rows and suspected tranche errors, then merges via `POST /home-loans/:id/import-statement`
+- On `mark-complete`: construction is flagged complete; tranches stay editable
 
 ### 8. Insights Engine
 - Scans entire portfolio to generate actionable insights

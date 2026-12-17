@@ -1,17 +1,36 @@
 import { useEffect, useState } from 'react';
-import { getHomeLoans, createHomeLoan, deleteHomeLoan, updateHomeLoan, recordEMI, addPrepayment, changeRate, getAmortization, addDisbursement, markConstructionComplete, recalculateLoan } from '../api/homeLoans';
-import type { HomeLoan, CreateHomeLoanRequest, UpdateHomeLoanRequest, AddEMIPaymentRequest, AddPrepaymentRequest, ChangeRateRequest, AmortizationEntry, AddDisbursementRequest } from '../types';
+import {
+  getHomeLoans, createHomeLoan, deleteHomeLoan, updateHomeLoan, recordEMI, updateEMI, deleteEMI, addPrepayment, updatePrepayment, deletePrepayment,
+  changeRate, updateRateChange, deleteRateChange, getAmortization, addDisbursement, updateDisbursement, deleteDisbursement, markConstructionComplete, recalculateLoan,
+} from '../api/homeLoans';
+import type {
+  HomeLoan, CreateHomeLoanRequest, UpdateHomeLoanRequest, HomeLoanEMIRequest, AddPrepaymentRequest, ChangeRateRequest, AmortizationEntry, AddDisbursementRequest,
+  DisbursementEntry, ImportStatementSummary,
+} from '../types';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
 import { Plus } from 'lucide-react';
 import { LoadError, PageSkeleton } from '../components/ui';
 import { apiErrorMessage } from '../utils/errors';
+import { formatCurrency, formatDate, toInputDate } from '../utils/format';
 import HomeLoanSummaryCards from '../components/homeLoans/HomeLoanSummaryCards';
 import HomeLoanCard from '../components/homeLoans/HomeLoanCard';
+import type { LoanHistoryActions } from '../components/homeLoans/LoanHistory';
+import StatementImportModal from '../components/homeLoans/StatementImportModal';
 import { AddHomeLoanModal, EditHomeLoanModal } from '../components/homeLoans/LoanFormModals';
 import { DisbursementModal, MarkCompleteModal, PrepaymentModal, RateChangeModal, RecordEMIModal } from '../components/homeLoans/LoanActionModals';
 import { emptyDisbForm, emptyEmiForm, emptyLoanForm, emptyPrepayForm, emptyRateForm, filterHomeLoans } from '../components/homeLoans/homeLoanUtils';
+
+function importSummaryText(s: ImportStatementSummary): string {
+  const parts = [
+    [s.emis_added, 'EMI added', 'EMIs added'], [s.emis_updated, 'EMI updated', 'EMIs updated'],
+    [s.pre_emis_applied, 'pre-EMI applied', 'pre-EMIs applied'], [s.disbursements_updated, 'tranche corrected', 'tranches corrected'],
+    [s.disbursements_added, 'tranche added', 'tranches added'], [s.prepayments_added, 'prepayment added', 'prepayments added'],
+    [s.deleted, 'entry deleted', 'entries deleted'],
+  ].filter(([n]) => Number(n) > 0).map(([n, one, many]) => `${n} ${Number(n) === 1 ? one : many}`);
+  return parts.length ? `Statement imported: ${parts.join(', ')}` : 'Statement already up to date';
+}
 
 export default function HomeLoansPage() {
   const { isViewOnly, viewAsUserId } = useAuth();
@@ -30,12 +49,18 @@ export default function HomeLoansPage() {
   const [showAmort, setShowAmort] = useState<string | null>(null);
   const [showDisb, setShowDisb] = useState<string | null>(null);
   const [showMarkComplete, setShowMarkComplete] = useState<string | null>(null);
+  const [importLoan, setImportLoan] = useState<HomeLoan | null>(null);
+  // Set when a modal edits an existing entry instead of adding one.
+  const [editingEmiId, setEditingEmiId] = useState<string | null>(null);
+  const [editingPrepayId, setEditingPrepayId] = useState<string | null>(null);
+  const [editingRateId, setEditingRateId] = useState<string | null>(null);
+  const [editingDisbId, setEditingDisbId] = useState<string | null>(null);
   const { toast } = useToast();
   const { confirm } = useConfirm();
 
   const [form, setForm] = useState<CreateHomeLoanRequest>(emptyLoanForm());
   const [editForm, setEditForm] = useState<UpdateHomeLoanRequest>({});
-  const [emiForm, setEmiForm] = useState<AddEMIPaymentRequest>(emptyEmiForm());
+  const [emiForm, setEmiForm] = useState<HomeLoanEMIRequest>(emptyEmiForm());
   const [prepayForm, setPrepayForm] = useState<AddPrepaymentRequest>(emptyPrepayForm());
   const [rateForm, setRateForm] = useState<ChangeRateRequest>(emptyRateForm());
   const [disbForm, setDisbForm] = useState<AddDisbursementRequest>(emptyDisbForm());
@@ -86,25 +111,41 @@ export default function HomeLoansPage() {
     catch { toast('Failed to delete home loan', 'error'); }
   };
 
+  // Runs a change, then refreshes the page; returns false (after a toast) if the API rejects it.
+  const applyChange = async (loanId: string, action: () => Promise<unknown>, success: string, failure: string) => {
+    try { await action(); toast(success); load(); refreshAmortization(loanId); return true; }
+    catch (err) { toast(apiErrorMessage(err, failure), 'error'); return false; }
+  };
+
+  const closeEMI = () => { setShowEMI(null); setEditingEmiId(null); setEmiForm(emptyEmiForm()); };
   const handleRecordEMI = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showEMI) return;
-    try { await recordEMI(showEMI, emiForm); setShowEMI(null); setEmiForm(emptyEmiForm()); toast('EMI recorded'); load(); refreshAmortization(showEMI); }
-    catch { toast('Failed to record EMI', 'error'); }
+    const payload = { ...emiForm, amount: emiForm.amount || undefined };
+    const ok = editingEmiId
+      ? await applyChange(showEMI, () => updateEMI(showEMI, editingEmiId, payload), 'EMI updated', 'Failed to update EMI')
+      : await applyChange(showEMI, () => recordEMI(showEMI, payload), 'EMI recorded', 'Failed to record EMI');
+    if (ok) closeEMI();
   };
 
+  const closePrepay = () => { setShowPrepay(null); setEditingPrepayId(null); setPrepayForm(emptyPrepayForm()); };
   const handlePrepay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showPrepay) return;
-    try { await addPrepayment(showPrepay, prepayForm); setShowPrepay(null); setPrepayForm(emptyPrepayForm()); toast('Prepayment added'); load(); refreshAmortization(showPrepay); }
-    catch { toast('Failed to add prepayment', 'error'); }
+    const ok = editingPrepayId
+      ? await applyChange(showPrepay, () => updatePrepayment(showPrepay, editingPrepayId, prepayForm), 'Prepayment updated', 'Failed to update prepayment')
+      : await applyChange(showPrepay, () => addPrepayment(showPrepay, prepayForm), 'Prepayment added', 'Failed to add prepayment');
+    if (ok) closePrepay();
   };
 
+  const closeRate = () => { setShowRate(null); setEditingRateId(null); setRateForm(emptyRateForm()); };
   const handleRateChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showRate) return;
-    try { await changeRate(showRate, rateForm); setShowRate(null); setRateForm(emptyRateForm()); toast('Rate updated'); load(); refreshAmortization(showRate); }
-    catch { toast('Failed to update rate', 'error'); }
+    const ok = editingRateId
+      ? await applyChange(showRate, () => updateRateChange(showRate, editingRateId, rateForm), 'Rate change updated', 'Failed to update rate change')
+      : await applyChange(showRate, () => changeRate(showRate, rateForm), 'Rate updated', 'Failed to update rate');
+    if (ok) closeRate();
   };
 
   const handleShowAmort = async (id: string) => {
@@ -113,11 +154,66 @@ export default function HomeLoansPage() {
     catch { toast('Failed to load amortization', 'error'); }
   };
 
+  const closeDisb = () => { setShowDisb(null); setEditingDisbId(null); setDisbForm(emptyDisbForm()); };
   const handleAddDisbursement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showDisb) return;
-    try { await addDisbursement(showDisb, disbForm); setShowDisb(null); setDisbForm(emptyDisbForm()); toast('Disbursement added'); load(); refreshAmortization(showDisb); }
-    catch { toast('Failed to add disbursement', 'error'); }
+    const payload = { ...disbForm, pre_emi_amount: disbForm.pre_emi_amount || undefined };
+    const ok = editingDisbId
+      ? await applyChange(showDisb, () => updateDisbursement(showDisb, editingDisbId, payload), 'Disbursement updated', 'Failed to update disbursement')
+      : await applyChange(showDisb, () => addDisbursement(showDisb, payload), 'Disbursement added', 'Failed to add disbursement');
+    if (ok) closeDisb();
+  };
+
+  const openEditDisbursement = (l: HomeLoan, d: DisbursementEntry) => {
+    setDisbForm({ date: toInputDate(d.date), amount: d.amount, pre_emi_amount: d.pre_emi_override || undefined, notes: d.notes });
+    setEditingDisbId(d.disbursement_id);
+    setShowDisb(l.id);
+  };
+
+  const handleDeleteDisbursement = async (l: HomeLoan, d: DisbursementEntry) => {
+    if (!await confirm({ message: `Delete tranche T${d.tranche} (${formatCurrency(d.amount)} on ${formatDate(d.date)})? EMIs and pre-EMIs will be recalculated.`, danger: true, confirmLabel: 'Delete' })) return;
+    await applyChange(l.id, () => deleteDisbursement(l.id, d.disbursement_id), 'Disbursement deleted', 'Failed to delete disbursement');
+  };
+
+  const historyActions: LoanHistoryActions = {
+    onEditEMI: (l, emi) => {
+      setEmiForm({ month: emi.month, paid_date: toInputDate(emi.paid_date || emi.due_date), amount: emi.amount_override || undefined });
+      setEditingEmiId(emi.emi_id);
+      setShowEMI(l.id);
+    },
+    onDeleteEMI: async (l, emi) => {
+      if (!await confirm({ message: `Delete the ${emi.month} EMI (${formatCurrency(emi.emi_amount)})? Later EMIs will be recalculated.`, danger: true, confirmLabel: 'Delete' })) return;
+      await applyChange(l.id, () => deleteEMI(l.id, emi.emi_id), 'EMI deleted', 'Failed to delete EMI');
+    },
+    onEditPrepayment: (l, p) => {
+      setPrepayForm({ date: toInputDate(p.date), amount: p.amount, type: p.type, notes: p.notes });
+      setEditingPrepayId(p.prepayment_id);
+      setShowPrepay(l.id);
+    },
+    onDeletePrepayment: async (l, p) => {
+      if (!await confirm({ message: `Delete the ${formatCurrency(p.amount)} prepayment on ${formatDate(p.date)}?`, danger: true, confirmLabel: 'Delete' })) return;
+      await applyChange(l.id, () => deletePrepayment(l.id, p.prepayment_id), 'Prepayment deleted', 'Failed to delete prepayment');
+    },
+    onEditRateChange: (l, r) => {
+      if (!r.rate_change_id) return;
+      setRateForm({ effective_date: toInputDate(r.effective_date), new_rate: r.new_rate });
+      setEditingRateId(r.rate_change_id);
+      setShowRate(l.id);
+    },
+    onDeleteRateChange: async (l, r) => {
+      if (!r.rate_change_id) return;
+      const rateChangeId = r.rate_change_id;
+      if (!await confirm({ message: `Delete the change to ${r.new_rate}% on ${formatDate(r.effective_date)}?`, danger: true, confirmLabel: 'Delete' })) return;
+      await applyChange(l.id, () => deleteRateChange(l.id, rateChangeId), 'Rate change deleted', 'Failed to delete rate change');
+    },
+  };
+
+  const handleImported = (loanId: string, summary: ImportStatementSummary) => {
+    setImportLoan(null);
+    toast(importSummaryText(summary));
+    load();
+    refreshAmortization(loanId);
   };
 
   const handleMarkComplete = async () => {
@@ -181,6 +277,10 @@ export default function HomeLoansPage() {
               onToggleHistory={() => setExpandedLoan(expandedLoan === l.id ? null : l.id)}
               onEdit={openEdit}
               onRecalculate={handleRecalculate}
+              onImportStatement={setImportLoan}
+              onEditDisbursement={openEditDisbursement}
+              onDeleteDisbursement={handleDeleteDisbursement}
+              historyActions={historyActions}
               onDelete={handleDelete}
             />
           ))}
@@ -193,20 +293,23 @@ export default function HomeLoansPage() {
       {/* Edit Loan Modal */}
       {showEdit && <EditHomeLoanModal form={editForm} setForm={setEditForm} onSubmit={handleEdit} onClose={() => setShowEdit(null)} />}
 
-      {/* Record EMI Modal */}
-      {showEMI && <RecordEMIModal form={emiForm} setForm={setEmiForm} onSubmit={handleRecordEMI} onClose={() => setShowEMI(null)} />}
+      {/* Record / Edit EMI Modal */}
+      {showEMI && <RecordEMIModal form={emiForm} setForm={setEmiForm} onSubmit={handleRecordEMI} onClose={closeEMI} editing={!!editingEmiId} />}
 
       {/* Prepayment Modal */}
-      {showPrepay && <PrepaymentModal form={prepayForm} setForm={setPrepayForm} onSubmit={handlePrepay} onClose={() => setShowPrepay(null)} />}
+      {showPrepay && <PrepaymentModal form={prepayForm} setForm={setPrepayForm} onSubmit={handlePrepay} onClose={closePrepay} editing={!!editingPrepayId} />}
 
       {/* Rate Change Modal */}
-      {showRate && <RateChangeModal form={rateForm} setForm={setRateForm} onSubmit={handleRateChange} onClose={() => setShowRate(null)} />}
+      {showRate && <RateChangeModal form={rateForm} setForm={setRateForm} onSubmit={handleRateChange} onClose={closeRate} editing={!!editingRateId} />}
 
-      {/* Add Disbursement Modal */}
-      {showDisb && <DisbursementModal form={disbForm} setForm={setDisbForm} onSubmit={handleAddDisbursement} onClose={() => setShowDisb(null)} />}
+      {/* Add / Edit Disbursement Modal */}
+      {showDisb && <DisbursementModal form={disbForm} setForm={setDisbForm} onSubmit={handleAddDisbursement} onClose={closeDisb} editing={!!editingDisbId} />}
 
       {/* Mark Construction Complete Modal */}
       {showMarkComplete && <MarkCompleteModal onConfirm={handleMarkComplete} onClose={() => setShowMarkComplete(null)} />}
+
+      {/* Import Loan Statement Modal */}
+      {importLoan && <StatementImportModal loan={importLoan} onClose={() => setImportLoan(null)} onImported={summary => handleImported(importLoan.id, summary)} />}
     </div>
   );
 }

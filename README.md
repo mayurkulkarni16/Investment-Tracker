@@ -49,7 +49,7 @@ FinBoard (this repository: Investment Tracker) is a comprehensive personal finan
 - **Reminders** - In-app alerts plus optional email/Telegram delivery for premiums, policy expiry, budget overruns and expiring documents. Configure delivery channels in Settings.
 
 ### Loan Tracking
-- **Home Loans** — Full lifecycle management: EMI recording, prepayments, floating rate changes, amortization schedule, under-construction support (tranche disbursements, pre-EMI interest), and auto-recalculation.
+- **Home Loans** — Full lifecycle management: EMI recording (back-dated entries are computed at their own date, with an optional actual EMI amount), prepayments, floating rate changes, amortization schedule, under-construction support (tranche disbursements, pre-EMI interest), edit/delete of any entry, and bank statement PDF import that merges EMIs and pre-EMIs without duplicates.
 - **Personal Loans** — EMI recording, prepayments, rate changes, amortization schedule, and processing fee tracking.
 - **Overdrafts** — Interest-only credit lines: record withdrawals, interest payments and principal repayments whenever you like; see outstanding, available limit, utilization and interest due (accrued daily). Counted as a liability in net worth.
 
@@ -334,13 +334,22 @@ Rate limited per client IP; over the limit returns `429` with `Retry-After`.
 | GET    | `/home-loans/:id`                     | Get loan by ID                        |
 | PUT    | `/home-loans/:id`                     | Update loan                           |
 | DELETE | `/home-loans/:id`                     | Delete loan                           |
-| POST   | `/home-loans/:id/emi`                 | Record EMI payment                    |
+| POST   | `/home-loans/:id/emi`                 | Record EMI payment (optional `amount`) |
+| PUT    | `/home-loans/:id/emi/:entryId`        | Edit an EMI                           |
+| DELETE | `/home-loans/:id/emi/:entryId`        | Delete an EMI                         |
 | POST   | `/home-loans/:id/prepayment`          | Add prepayment                        |
+| PUT    | `/home-loans/:id/prepayment/:entryId` | Edit a prepayment                     |
+| DELETE | `/home-loans/:id/prepayment/:entryId` | Delete a prepayment                   |
 | POST   | `/home-loans/:id/rate-change`         | Record interest rate change           |
+| PUT    | `/home-loans/:id/rate-change/:entryId`| Edit a rate change                    |
+| DELETE | `/home-loans/:id/rate-change/:entryId`| Delete a rate change                  |
 | GET    | `/home-loans/:id/amortization`        | Get amortization schedule             |
 | POST   | `/home-loans/:id/disbursement`        | Add tranche disbursement              |
+| PUT    | `/home-loans/:id/disbursement/:entryId` | Edit a tranche                      |
+| DELETE | `/home-loans/:id/disbursement/:entryId` | Delete a tranche (not the last one) |
 | POST   | `/home-loans/:id/mark-complete`       | Mark construction complete            |
-| POST   | `/home-loans/:id/recalculate`         | Recalculate loan                      |
+| POST   | `/home-loans/:id/recalculate`         | Replay the loan's history             |
+| POST   | `/home-loans/:id/import-statement`    | Merge parsed bank statement rows      |
 
 ### Personal Loans
 | Method | Endpoint                              | Description                           |
